@@ -500,6 +500,10 @@ function migrate(s) {
   s.stats = Object.assign({ full: 80, happy: 80, energy: 90, clean: 90 }, s.stats);
   s.inventory = s.inventory || {}; s.codex = s.codex || {}; s.found = s.found || {};
   s.counts = Object.assign({ fed: 0, pets: 0, plays: 0, explores: 0 }, s.counts);
+  s.toys = s.toys || {};
+  ITEMS.filter(i => i.cat === 'toy').forEach(i => {
+    if (s.inventory[i.id]) { s.toys[i.id] = s.toys[i.id] || Date.now(); delete s.inventory[i.id]; }
+  });
   return s;
 }
 
@@ -598,6 +602,7 @@ function buildScene() {
     Object.assign(sky.style, { width: size + 'px', height: size + 'px', left: (W * s.x - size / 2) + 'px', top: (H * s.y) + 'px', background: bg, boxShadow: shadow, opacity: s.dim ? .7 : 1 });
   }
   layoutSurface();
+  placeToys();
 }
 function layoutSurface() {
   const sc = $('#scene'), W = sc.clientWidth, H = sc.clientHeight;
@@ -659,7 +664,7 @@ function updateAlien(t, dt) {
       if (lv >= 12 && Math.random() < 0.12) flash('spin', 800);
     }
     if (a.target != null) {
-      const speed = 10 + lv * 7;
+      const speed = a.playing ? Math.max(110, 20 + lv * 12) : 10 + lv * 7;
       const dir = Math.sign(a.target - a.x);
       a.flip = dir < 0;
       a.x += dir * speed * dt;
@@ -667,6 +672,7 @@ function updateAlien(t, dt) {
         a.target = null;
         const min = Math.max(0.4, 7 - lv * 0.34), max = min + Math.max(0.8, 5 - lv * 0.2);
         a.idleUntil = t + rand(min, max) * 1000;
+        if (a.playing) { const id = a.playing; a.playing = null; a.idleUntil = t + 3000; doToyPlay(id); }
       }
     }
   }
@@ -786,6 +792,10 @@ function tick() {
   if (tickN % 8 === 0 && s.stats.happy > 40 && !s.sleeping) { s.coins += 1 + Math.floor(s.level / 5); }
   // 가끔 혼잣말
   if (tickN % 14 === 0 && !s.sleeping && Math.random() < 0.5) say(currentLine());
+  if (tickN % 23 === 0 && s.toys.holo_friend && Math.random() < 0.6) {
+    toySay('holo_friend', pick(TOY_INFO.holo_friend.friend));
+    if (!s.sleeping) setTimeout(() => say(s.level < 5 ? pick(['뀨?', '뀨! 뀨!']) : pick(['응! 좋아!', '헤헤, 친구야~', '나도 반가워!'])), 1300);
+  }
   G.dirty = true;
   renderHud();
   if (activeTab === 'info') renderInfo();
@@ -909,7 +919,7 @@ alienEl.addEventListener('pointercancel', endPress);
 
 function startHold() {
   const a = G.alien, s = G.state;
-  a.held = true; a.target = null; a.vx = 0; a.jumpV = 0; a.pvx = 0; a.pvy = 0;
+  a.held = true; a.target = null; a.playing = null; a.vx = 0; a.jumpV = 0; a.pvx = 0; a.pvy = 0;
   alienEl.classList.add('held');
   if (s.sleeping) {
     s.sleeping = false; applyAlienLevel(); updateActionButtons();
@@ -1042,24 +1052,27 @@ function explorationResult() {
 
 function useItem(id, fromEl) {
   const s = G.state, it = ITEM_MAP[id];
+  if (it && it.cat === 'toy') return playWithToy(id);
   if (!it || !s.inventory[id]) return;
   if (s.sleeping && id !== 'sleep_crystal') return toast(`${s.name}이(가) 자는 중이에요`, 'bad');
   if (G.alien.busy) return toast('탐사 중이에요', 'bad');
   const e = it.eff;
   if (it.cat === 'food' && s.stats.full >= 97) { say(s.level < 5 ? '뀨웁…(배부름)' : '배불러! 더는 못 먹어'); return; }
-  if (it.cat === 'toy' && s.stats.energy + (e.energy || 0) < 0) return toast('에너지가 부족해요', 'bad');
   s.inventory[id]--; if (s.inventory[id] <= 0) delete s.inventory[id];
   const ap = appetite(s.level);
   if (e.full) s.stats.full = clamp(s.stats.full + (e.full > 0 ? e.full / ap : e.full), 0, 100);
   ['happy', 'energy', 'clean'].forEach(k => { if (e[k]) s.stats[k] = clamp(s.stats[k] + e[k], 0, 100); });
   if (e.xp) gainXp(e.xp);
   if (it.cat === 'food') s.counts.fed++;
-  flyItem(it.icon, fromEl?.getBoundingClientRect());
+  // 음식만 입으로 날아가고, 관리·특수 용품은 외계인 몸에 사용하는 연출
+  if (it.cat === 'food') flyItem(it.icon, fromEl?.getBoundingClientRect());
+  else applyFx(it);
   setTimeout(() => {
     flash('squish', 400);
-    const lines = { food: ['냠냠!', '우물우물… 맛있어!', '꿀꺽! 별맛이야'], toy: ['와! 재밌다!', '이거 최고야!'], care: ['개운해~', '반짝반짝!'], special: ['몸이 이상해… 좋은 쪽으로!', '힘이 솟아나!'] };
-    say(s.level < 5 ? pick(['뀨!', '뀨우~♪', '냠!']) : pick(lines[it.cat] || ['고마워!']));
-    popFx(it.cat === 'food' ? '😋' : it.cat === 'care' ? '🫧' : '💖', 3);
+    const lines = { food: ['냠냠!', '우물우물… 맛있어!', '꿀꺽! 별맛이야'], care: ['개운해~', '반짝반짝!', '상쾌하다!'], special: ['몸이 이상해… 좋은 쪽으로!', '힘이 솟아나!'] };
+    const baby = { food: ['뀨!', '냠!', '뀨우~♪'], care: ['뀨르르~', '뀨~♪ (반짝)'], special: ['뀨?!', '뀨우!! (번쩍)'] };
+    say(pick((s.level < 5 ? baby : lines)[it.cat] || ['고마워!']));
+    popFx(it.cat === 'food' ? '😋' : it.cat === 'care' ? '🫧' : '✨', 3);
     if (e.xp) numFx(`+${e.xp} XP`, '#c4b5fd');
   }, 650);
   renderAll();
@@ -1067,12 +1080,100 @@ function useItem(id, fromEl) {
 
 function buyItem(id) {
   const s = G.state, it = ITEM_MAP[id];
+  if (it.cat === 'toy' && s.toys[id]) return toast('이미 가지고 있는 장난감이에요');
   if (s.coins < it.price) return toast('스타코인이 부족해요', 'bad');
   s.coins -= it.price;
-  s.inventory[id] = (s.inventory[id] || 0) + 1;
-  if (!s.codex[id]) { s.codex[id] = Date.now(); toast(`📖 도감 등록: ${it.name}`, 'good'); }
-  else toast(`${it.icon} ${it.name} 구매 완료`);
+  if (!s.codex[id]) s.codex[id] = Date.now();
+  if (it.cat === 'toy') {
+    // 장난감은 사라지지 않고 행성에 계속 놓여 있음
+    s.toys[id] = Date.now();
+    placeToys();
+    toast(`🎁 ${it.name}이(가) 행성에 놓였어요! 클릭해서 같이 놀아보세요`, 'good');
+    if (!s.sleeping) say(s.level < 5 ? '뀨?! (새 장난감!)' : `우와, ${it.name}이다!`);
+  } else {
+    s.inventory[id] = (s.inventory[id] || 0) + 1;
+    toast(`${it.icon} ${it.name} 구매 완료`, 'good');
+  }
   renderAll(); saveGame();
+}
+
+/* ---------------- 장난감 (영구 소장, 행성에 놓임) ---------------- */
+const TOY_INFO = {
+  gravity_ball:   { x: .2,  anim: 'toy-float', baby: ['뀨! (공을 톡톡)', '뀨우~'], line: ['받아랏! 더듬이 헤딩!', '공이 둥둥 떠다녀!', '한 번 더 던져줘!'] },
+  blackhole_yoyo: { x: .82, anim: 'toy-spin',  baby: ['뀨우~ (빙글빙글)'], line: ['슝~ 돌아와라!', '빨려 들어갈 것 같아!', '요요 묘기 봤어?'] },
+  signal_radio:   { x: .08, anim: 'toy-pulse', baby: ['뀨뀨♪', '뀨~♪♪'], line: ['펄서 비트에 맞춰 춤추자!', '먼 은하의 노래가 들려', '이 노래 내 고향 노래야!'], friend: ['♪ 삐-삐-삐 ♪', '♫ 둥-칫 ♫'] },
+  holo_friend:    { x: .66, anim: 'toy-holo',  baby: ['뀨? 뀨! (친구다!)', '뀨뀨! (같이 춤춤)'], line: ['친구야, 같이 춤추자!', '너랑 노는 게 제일 좋아!', '우리 둘이 은하 최고 댄서!'], friend: ['삐빅! 반가워!', '같이 춤추자!', '삐리리~ 놀자!', '오늘 기분 어때?'] },
+  orbit_hoop:     { x: .34, anim: 'toy-orbit', baby: ['뀨뀨! (빙글)'], line: ['빙글빙글~ 운동 중!', '훌라후프 10바퀴 성공!', '나 위성처럼 돌 수 있어!'] },
+};
+G.toyCd = {};
+function placeToys() {
+  const box = $('#toys'); if (!box || !G.state) return;
+  box.innerHTML = '';
+  Object.keys(G.state.toys).forEach(id => {
+    const it = ITEM_MAP[id], info = TOY_INFO[id]; if (!it || !info) return;
+    const el = document.createElement('div');
+    el.className = `toy ${info.anim}`; el.dataset.toy = id; el.title = `${it.name} — 클릭해서 같이 놀기`;
+    el.innerHTML = `<span class="toy-bubble"></span><div class="toy-ic">${it.icon}</div>`;
+    el.onclick = () => playWithToy(id);
+    box.appendChild(el);
+  });
+  layoutToys();
+}
+function layoutToys() {
+  if (!G.geo) return;
+  $$('#toys .toy').forEach(el => {
+    const x = G.geo.W * TOY_INFO[el.dataset.toy].x;
+    const h = el.offsetHeight || 50, w = el.offsetWidth || 50;
+    el.style.transform = `translate(${x - w / 2}px, ${groundY(x) - h + 8}px)`;
+    el.dataset.x = x;
+  });
+}
+function toySay(id, text) {
+  const b = $(`#toys [data-toy="${id}"] .toy-bubble`); if (!b) return;
+  b.textContent = text; b.classList.add('show');
+  clearTimeout(b._t); b._t = setTimeout(() => b.classList.remove('show'), 2200);
+}
+function playWithToy(id) {
+  const s = G.state, a = G.alien, it = ITEM_MAP[id];
+  if (!s.toys[id]) return;
+  if (s.sleeping) return toast(`${s.name}이(가) 자는 중이에요`, 'bad');
+  if (a.busy) return toast('탐사 중이에요', 'bad');
+  if (a.held) return;
+  if (s.stats.energy + (it.eff.energy || 0) < 0) { say(s.level < 5 ? '뀨…(지침)' : '너무 피곤해서 못 놀겠어…'); return toast('에너지가 부족해요', 'bad'); }
+  if ((G.toyCd[id] || 0) > Date.now()) { say(s.level < 5 ? '뀨…(헥헥)' : '조금만 쉬었다 놀자!'); return; }
+  const el = $(`#toys [data-toy="${id}"]`), tx = +el.dataset.x;
+  const w = sizePx(s.level);
+  a.playing = id;
+  a.target = clamp(tx + (a.x < tx ? -(w / 2 + 18) : (w / 2 + 18)), w / 2, G.geo.W - w / 2);
+  if (Math.abs(a.target - a.x) < 4) a.target = a.x + 0.001;   // 이미 옆이면 바로 놀기
+}
+function doToyPlay(id) {
+  const s = G.state, a = G.alien, it = ITEM_MAP[id], info = TOY_INFO[id], e = it.eff;
+  const el = $(`#toys [data-toy="${id}"]`); if (!el) return;
+  a.flip = +el.dataset.x < a.x;
+  if (e.full) s.stats.full = clamp(s.stats.full + e.full, 0, 100);
+  ['happy', 'energy', 'clean'].forEach(k => { if (e[k]) s.stats[k] = clamp(s.stats[k] + e[k], 0, 100); });
+  if (e.xp) gainXp(e.xp);
+  s.counts.plays++;
+  G.toyCd[id] = Date.now() + 15000;
+  el.classList.add('playing');
+  setTimeout(() => el.classList.remove('playing'), 2600);
+  doJump(Math.max(s.level, 4));
+  setTimeout(() => { if (!a.held) doJump(Math.max(s.level, 4)); }, 900);
+  if (s.level >= 12) setTimeout(() => flash('spin', 800), 1700);
+  say(pick(s.level < 5 ? info.baby : info.line));
+  if (info.friend) setTimeout(() => toySay(id, pick(info.friend)), 700);
+  popFx(pick(['🎵', '💖', '⭐']), 4);
+  if (e.xp) numFx(`+${e.xp} XP`, '#c4b5fd');
+  renderAll();
+}
+/* 관리·특수 용품: 머리 위에서 반짝이며 사용됨 (먹는 게 아님) */
+function applyFx(it) {
+  const c = alienCenter();
+  const e = document.createElement('div'); e.className = 'fx-apply'; e.textContent = it.icon;
+  e.style.left = c.x + 'px'; e.style.top = c.y - 70 + 'px';
+  $('#fx').appendChild(e); setTimeout(() => e.remove(), 1300);
+  setTimeout(() => popFx(it.cat === 'care' ? '🫧' : '✨', 6), 350);
 }
 
 /* =========================================================
@@ -1119,13 +1220,17 @@ function updateActionButtons() {
 }
 function renderQuick() {
   const s = G.state, box = $('#quickItems');
-  const owned = ITEMS.filter(i => s.inventory[i.id] > 0);
-  box.innerHTML = owned.length
-    ? owned.map(i => `<button class="qb-item" data-use="${i.id}" title="${i.name}">${i.icon}<b>${s.inventory[i.id]}</b></button>`).join('')
+  const toys = ITEMS.filter(i => i.cat === 'toy' && s.toys[i.id]);
+  const owned = ITEMS.filter(i => i.cat !== 'toy' && s.inventory[i.id] > 0);
+  box.innerHTML = (toys.length || owned.length)
+    ? toys.map(i => `<button class="qb-item qb-toy" data-play="${i.id}" title="${i.name}과(와) 놀기">${i.icon}<b>놀기</b></button>`).join('')
+      + (toys.length && owned.length ? '<span class="qb-sep"></span>' : '')
+      + owned.map(i => `<button class="qb-item" data-use="${i.id}" title="${i.name}">${i.icon}<b>${s.inventory[i.id]}</b></button>`).join('')
     : '<div class="qb-empty">아이템이 없어요. 상점에서 구매하거나 탐사를 떠나보세요!</div>';
 }
 document.addEventListener('click', e => {
   const u = e.target.closest('[data-use]'); if (u) return useItem(u.dataset.use, u);
+  const pl = e.target.closest('[data-play]'); if (pl) return playWithToy(pl.dataset.play);
   const b = e.target.closest('[data-buy]'); if (b) return buyItem(b.dataset.buy);
 });
 
@@ -1237,14 +1342,18 @@ function renderShop() {
         <div class="item-card">
           <div class="item-ic" style="--h:${i.h}">${i.icon}</div>
           <div>
-            <div class="item-name">${i.name}</div>
+            <div class="item-name">${i.name}${i.cat === 'toy' ? ' <span class="tag c" style="margin:0 0 0 4px">영구 소장</span>' : ''}</div>
             <div class="item-desc">${i.desc}</div>
             <div class="effects">${effTags(i.eff, s.level)}</div>
           </div>
           <div class="item-side">
             <div class="price">✦ ${i.price}</div>
-            <button class="btn-buy" data-buy="${i.id}" ${s.coins < i.price ? 'disabled' : ''}>구매</button>
-            ${s.inventory[i.id] ? `<button class="btn-use" data-use="${i.id}">사용 (${s.inventory[i.id]})</button>` : '<span class="owned">보유 0</span>'}
+            ${i.cat === 'toy'
+              ? (s.toys[i.id]
+                  ? `<button class="btn-buy" disabled>보유 중</button><button class="btn-use" data-play="${i.id}">같이 놀기</button>`
+                  : `<button class="btn-buy" data-buy="${i.id}" ${s.coins < i.price ? 'disabled' : ''}>구매</button><span class="owned">행성에 놓여요</span>`)
+              : `<button class="btn-buy" data-buy="${i.id}" ${s.coins < i.price ? 'disabled' : ''}>구매</button>
+                 ${s.inventory[i.id] ? `<button class="btn-use" data-use="${i.id}">사용 (${s.inventory[i.id]})</button>` : '<span class="owned">보유 0</span>'}`}
           </div>
         </div>`).join('')}
     </div>`;
