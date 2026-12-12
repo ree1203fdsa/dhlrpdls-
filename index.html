@@ -137,11 +137,14 @@
     <div class="haze" id="haze"></div>
     <div class="planet-surface" id="planetSurface"></div>
 
+    <div id="base"></div>
     <div id="toys"></div>
     <div class="beam" id="beam"></div>
+    <div class="visitor" id="visitor" title="떠돌이 상인"><span class="visitor-tag">🛍️ 상인</span><img src="assets/ufo.png" alt="상인 UFO" draggable="false" /></div>
     <div class="ufo" id="ufo" title="UFO — 클릭해서 여행 가기"><img src="assets/ufo.png" alt="UFO" draggable="false" /></div>
     <div class="alien" id="alien">
       <div class="bubble" id="bubble"></div>
+      <div class="evo-badge" id="evoBadge"></div>
       <div class="zzz" id="zzz"><span>z</span><span>z</span><span>Z</span></div>
       <div class="alien-body" id="alienBody"><img id="alienImg" alt="외계인" draggable="false" /></div>
       <div class="alien-shadow"></div>
@@ -161,12 +164,15 @@
       <div class="hud-coin glass"><span class="coin-ic">✦</span><b id="hudCoins">0</b><small>스타코인</small></div>
     </div>
 
+    <div class="alert" id="alert"></div>
+    <div class="train-bar glass" id="trainBar"></div>
     <div class="hud-bottom">
       <div class="actions glass">
         <button class="act" id="actPlay"><span>🌀</span>놀아주기</button>
         <button class="act" id="actSleep"><span>🌙</span>재우기</button>
         <button class="act" id="actExplore"><span>🔭</span>탐사<em id="exploreCd"></em></button>
         <button class="act" id="actTravel"><span>🛸</span>여행</button>
+        <button class="act" id="actTrain"><span>🎓</span>훈련</button>
       </div>
       <div class="quickbar glass">
         <div class="qb-title">보유 아이템 <small>클릭해서 사용</small></div>
@@ -186,6 +192,10 @@
       <button class="stab" data-tab="shop"><i>🛒</i>상점</button>
       <button class="stab" data-tab="codex"><i>📖</i>도감</button>
       <button class="stab" data-tab="growth"><i>📈</i>성장</button>
+      <button class="stab" data-tab="study"><i>📚</i>학습</button>
+      <button class="stab" data-tab="base"><i>🏗️</i>기지</button>
+      <button class="stab" data-tab="diary"><i>📔</i>일기</button>
+      <button class="stab" data-tab="ach"><i>🏆</i>업적</button>
       <button class="stab" data-tab="help"><i>❔</i>도움말</button>
     </nav>
     <div class="side-body">
@@ -193,6 +203,10 @@
       <div class="panel" id="panel-shop"></div>
       <div class="panel" id="panel-codex"></div>
       <div class="panel" id="panel-growth"></div>
+      <div class="panel" id="panel-study"></div>
+      <div class="panel" id="panel-base"></div>
+      <div class="panel" id="panel-diary"></div>
+      <div class="panel" id="panel-ach"></div>
       <div class="panel" id="panel-help"></div>
     </div>
   </aside>
@@ -205,5 +219,6 @@
 <script src="assets/alien-art.js"></script>
 <script src="data.js"></script>
 <script src="app.js"></script>
+<script src="features.js"></script>
 </body>
 </html>

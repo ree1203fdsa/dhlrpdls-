@@ -10,6 +10,14 @@ const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const rand = (a, b) => a + Math.random() * (b - a);
 const pick = arr => arr[Math.floor(Math.random() * arr.length)];
 const fmt = n => Math.floor(n).toLocaleString('ko-KR');
+/* 받침에 맞는 조사 붙이기: jo('젤리','을','를') → '젤리를' */
+function jo(word, withBatchim, without) {
+  const w = String(word), c = w.charCodeAt(w.length - 1);
+  if (c < 0xac00 || c > 0xd7a3) return w + without;
+  const b = (c - 0xac00) % 28;
+  if (withBatchim === '으로' && b === 8) return w + without;      // ㄹ 받침 + 로
+  return w + (b ? withBatchim : without);
+}
 
 /* ---------------- Firebase Realtime DB (REST) ---------------- */
 const db = {
@@ -408,7 +416,7 @@ function planetBallStyle(p) {
 }
 function buildPlanets() {
   const g = $('#planetGrid'); g.innerHTML = '';
-  Object.entries(PLANETS).forEach(([key, p]) => {
+  Object.entries(PLANETS).filter(([, p]) => !p.hidden).forEach(([key, p]) => {
     const b = document.createElement('button'); b.className = 'planet-opt'; b.dataset.planet = key;
     b.innerHTML = `<div class="planet-ball ${p.ring ? 'ring' : ''}" style="${planetBallStyle(p)}"></div><b>${p.name}</b><small>${p.short}</small>`;
     b.onclick = () => {
@@ -515,7 +523,7 @@ function startGame(state, image, isNew = false) {
   G.state = migrate(state); G.image = image;
   // 오프라인 동안 시간 경과 반영 (최대 8시간, 절반 속도)
   const away = clamp((Date.now() - (state.lastSaved || Date.now())) / 1000, 0, 8 * 3600);
-  if (away > 60) { decay(away * 0.5); if (!isNew) setTimeout(() => toast(`${Math.round(away / 60)}분 동안 ${state.name}이(가) 기다렸어요`), 600); }
+  if (away > 60) { decay(away * 0.5); if (!isNew) setTimeout(() => toast(`${Math.round(away / 60)}분 동안 ${jo(state.name,'이','가')} 기다렸어요`), 600); }
 
   $('#userIdLabel').textContent = session.id;
   $('#userAvatar').textContent = session.id[0].toUpperCase();
@@ -526,7 +534,7 @@ function startGame(state, image, isNew = false) {
     buildScene();
     initAlien();
     renderAll();
-    if (isNew) setTimeout(() => say(`뀨? (${state.name}이(가) ${PLANETS[state.planet].name}에 도착했어요!)`, 3500), 800);
+    if (isNew) setTimeout(() => say(`뀨? (${jo(state.name,'이','가')} ${PLANETS[state.planet].name}에 도착했어요!)`, 3500), 800);
   });
 
   G.timers.push(setInterval(tick, 1000));
@@ -802,7 +810,7 @@ function tick() {
   const s = G.state; if (!s) return;
   tickN++;
   decay(1);
-  if (s.sleeping && s.stats.energy >= 100) { s.sleeping = false; applyAlienLevel(); say('잘 잤다! ✨'); toast(`${s.name}이(가) 개운하게 일어났어요`, 'good'); }
+  if (s.sleeping && s.stats.energy >= 100) { s.sleeping = false; applyAlienLevel(); say('잘 잤다! ✨'); toast(`${jo(s.name,'이','가')} 개운하게 일어났어요`, 'good'); }
   // 기분이 좋으면 스타코인을 조금씩 만들어 냄
   if (tickN % 8 === 0 && s.stats.happy > 40 && !s.sleeping) { s.coins += 1 + Math.floor(s.level / 5); }
   // 가끔 혼잣말
@@ -838,7 +846,7 @@ function levelUp() {
   openModal(`
     <div class="glow-img"><img src="${G.image}"></div>
     <h3>레벨 업! Lv.${lv}</h3>
-    <p>${st !== prev ? `<b>${st.icon} ${st.name}</b>(으)로 성장했어요!<br>` : ''}
+    <p>${st !== prev ? `<b>${st.icon} ${st.name}</b>${jo(st.name,'으로','로').slice(st.name.length)} 성장했어요!<br>` : ''}
       키 ${sizeCm(lv)}cm · 몸무게 ${weightKg(lv)}kg<br>
       새 능력: <b>${LEVEL_UNLOCKS[lv]}</b><br>
       보상 <b style="color:#fde68a">✦ ${reward}</b></p>
@@ -923,6 +931,7 @@ function endPress(e) {
   a.vx = clamp(a.pvx, -1600, 1600) * 0.9;
   a.jumpV = clamp(-a.pvy, -1600, 1600) * 0.9;
   a.thrown = true; a.maxFall = 0;
+  if (Math.hypot(a.vx, a.jumpV) > 300) G.state.counts.throws = (G.state.counts.throws || 0) + 1;
   if (a.jump <= 0.5 && a.jumpV <= 0) { a.jump = 0; a.jumpV = 0; onLand(); }
   else {
     a.jump = Math.max(a.jump, 0.01);
@@ -995,7 +1004,7 @@ $('#actPlay').onclick = () => {
   if (s.stats.energy < 12) { say(s.level < 5 ? '뀨…(지침)' : '너무 피곤해…'); return toast('에너지가 부족해요. 재워주세요!', 'bad'); }
   s.stats.energy = clamp(s.stats.energy - 12, 0, 100);
   s.stats.full = clamp(s.stats.full - 4, 0, 100);
-  s.stats.happy = clamp(s.stats.happy + 15, 0, 100);
+  s.stats.happy = clamp(s.stats.happy + 15 * playMul(), 0, 100);
   s.counts.plays++;
   gainXp(8);
   doJump(Math.max(s.level, 6));
@@ -1020,7 +1029,7 @@ $('#actExplore').onclick = () => {
   if (s.stats.energy < 10) return toast('탐사하기엔 너무 피곤해요', 'bad');
   s.stats.energy = clamp(s.stats.energy - 10, 0, 100);
   s.stats.full = clamp(s.stats.full - 5, 0, 100);
-  s.exploreReadyAt = Date.now() + 40000;
+  s.exploreReadyAt = Date.now() + exploreCooldown();
   s.counts.explores++;
   G.alien.busy = true;
   say(s.level < 5 ? '뀨! (두리번)' : '탐사하러 다녀올게!', 1500);
@@ -1035,12 +1044,14 @@ $('#actExplore').onclick = () => {
 
 function explorationResult() {
   const s = G.state, lv = s.level;
-  let item, isRelic = Math.random() < 0.55 + lv * 0.01;
+  const lucky = s.lucky > 0;
+  let item, isRelic = lucky || Math.random() < 0.55 + lv * 0.01 + (s.evo === 'explorer' ? 0.15 : 0);
   if (isRelic) {
     const pool = RELICS.filter(r => !r.planet || r.planet === s.location);
-    const rareBoost = lv >= 15 ? 2 : 1;
-    const weighted = pool.flatMap(r => Array(r.rarity === 3 ? 1 * rareBoost : r.rarity === 2 ? 4 : 8).fill(r));
-    item = pick(weighted);
+    const rareBoost = (lv >= 15 ? 2 : 1) * (s.buildings.telescope ? 2 : 1) * (s.evo === 'explorer' ? 1.5 : 1);
+    const weighted = pool.flatMap(r => Array(Math.round(r.rarity === 3 ? 1 * rareBoost : r.rarity === 2 ? 4 : 8)).fill(r));
+    item = lucky ? pick(pool.filter(r => r.rarity === 3)) : pick(weighted);
+    if (lucky) { s.lucky--; toast('🍀 행운의 부적이 빛났어요!', 'good'); }
   } else {
     item = pick(ITEMS.filter(i => i.cat === 'food' && i.price <= 30 + lv * 4));
   }
@@ -1049,14 +1060,15 @@ function explorationResult() {
   s.found[item.id] = (s.found[item.id] || 0) + 1;
   let coinTxt = '';
   if (item.cat === 'relic') {
-    const c = Math.round(item.reward * (lv >= 10 ? 1.5 : 1));
-    s.coins += c; coinTxt = `<br>유물을 연구소에 보고해 <b style="color:#fde68a">✦ ${c}</b>을(를) 받았어요`;
+    const c = Math.round(item.reward * (lv >= 10 ? 1.5 : 1) * (s.buildings.telescope ? 1.3 : 1));
+    s.coins += c; coinTxt = `<br>유물을 연구소에 보고해 <b style="color:#fde68a">✦ ${c}</b>을 받았어요`;
   } else {
     s.inventory[item.id] = (s.inventory[item.id] || 0) + 1;
     coinTxt = '<br>가방에 넣어두었어요';
   }
   gainXp(10);
   popFx(item.icon, 3);
+  logDiary(`${PLANETS[s.location].name}에서 ${jo(item.name,'을','를')} ${isNew ? '처음 ' : ''}찾았다!`);
   openModal(`
     <div class="big">${item.icon}</div>
     <h3>${isNew ? '새로운 발견!' : '탐사 완료'}</h3>
@@ -1069,7 +1081,7 @@ function useItem(id, fromEl) {
   const s = G.state, it = ITEM_MAP[id];
   if (it && it.cat === 'toy') return playWithToy(id);
   if (!it || !s.inventory[id]) return;
-  if (s.sleeping && id !== 'sleep_crystal') return toast(`${s.name}이(가) 자는 중이에요`, 'bad');
+  if (s.sleeping && id !== 'sleep_crystal') return toast(`${jo(s.name,'이','가')} 자는 중이에요`, 'bad');
   if (G.alien.busy) return toast('탐사 중이에요', 'bad');
   const e = it.eff;
   if (it.cat === 'food' && s.stats.full >= 97) { say(s.level < 5 ? '뀨웁…(배부름)' : '배불러! 더는 못 먹어'); return; }
@@ -1103,7 +1115,7 @@ function buyItem(id) {
     // 장난감은 사라지지 않고 행성에 계속 놓여 있음
     s.toys[id] = Date.now();
     placeToys();
-    toast(`🎁 ${it.name}이(가) 행성에 놓였어요! 클릭해서 같이 놀아보세요`, 'good');
+    toast(`🎁 ${jo(it.name,'이','가')} 행성에 놓였어요! 클릭해서 같이 놀아보세요`, 'good');
     if (!s.sleeping) say(s.level < 5 ? '뀨?! (새 장난감!)' : `우와, ${it.name}이다!`);
   } else {
     s.inventory[id] = (s.inventory[id] || 0) + 1;
@@ -1153,7 +1165,7 @@ function playWithToy(id) {
   const s = G.state, a = G.alien, it = ITEM_MAP[id];
   if (!s.toys[id]) return;
   if (s.location !== s.planet) return toast(`장난감은 고향(${PLANETS[s.planet].name})에 있어요. 🛸 집에 돌아가서 놀아요!`, 'bad');
-  if (s.sleeping) return toast(`${s.name}이(가) 자는 중이에요`, 'bad');
+  if (s.sleeping) return toast(`${jo(s.name,'이','가')} 자는 중이에요`, 'bad');
   if (a.busy) return toast('탐사 중이에요', 'bad');
   if (a.held) return;
   if (s.stats.energy + (it.eff.energy || 0) < 0) { say(s.level < 5 ? '뀨…(지침)' : '너무 피곤해서 못 놀겠어…'); return toast('에너지가 부족해요', 'bad'); }
@@ -1230,7 +1242,7 @@ function updateActionButtons() {
   const left = Math.ceil((s.exploreReadyAt - Date.now()) / 1000);
   const cd = $('#exploreCd');
   cd.classList.toggle('show', left > 0 || G.alien?.busy);
-  cd.textContent = G.traveling ? '여행 중' : G.alien?.busy ? '탐사 중' : left > 0 ? `${left}s` : '';
+  cd.textContent = G.traveling ? '여행 중' : G.event?.safe ? '대피 중' : G.alien?.busy ? '탐사 중' : left > 0 ? `${left}s` : '';
   $('#actExplore').disabled = left > 0 || s.sleeping || G.alien?.busy;
   $('#actPlay').disabled = s.sleeping || G.alien?.busy;
   $('#actTravel').disabled = !!G.alien?.busy || !!G.traveling;
@@ -1240,7 +1252,7 @@ function updateActionButtons() {
 function renderQuick() {
   const s = G.state, box = $('#quickItems');
   const toys = ITEMS.filter(i => i.cat === 'toy' && s.toys[i.id]);
-  const owned = ITEMS.filter(i => i.cat !== 'toy' && s.inventory[i.id] > 0);
+  const owned = ITEMS.filter(i => i.cat !== 'toy' && i.cat !== 'seed' && s.inventory[i.id] > 0);
   box.innerHTML = (toys.length || owned.length)
     ? toys.map(i => `<button class="qb-item qb-toy" data-play="${i.id}" title="${i.name}과(와) 놀기">${i.icon}<b>놀기</b></button>`).join('')
       + (toys.length && owned.length ? '<span class="qb-sep"></span>' : '')
@@ -1356,8 +1368,8 @@ function effTags(e, lv) {
 }
 function renderShop() {
   const s = G.state, cat = G.shopCat;
-  const cats = [['all', '전체'], ['food', '🍽️ 외계 식량'], ['toy', '🎮 놀이'], ['care', '🧴 관리'], ['special', '✨ 특수']];
-  const list = ITEMS.filter(i => cat === 'all' || i.cat === cat);
+  const cats = [['all', '전체'], ['food', '🍽️ 외계 식량'], ['toy', '🎮 놀이'], ['care', '🧴 관리'], ['seed', '🌱 씨앗'], ['special', '✨ 특수']];
+  const list = ITEMS.filter(i => !i.merchant && (cat === 'all' || i.cat === cat));
   $('#panel-shop').innerHTML = `
     <div class="p-title">외계 상점</div>
     <div class="p-sub">은하 연방 공인 · 외계인 전용 물품만 취급해요 (보유 ✦ ${fmt(s.coins)})</div>
@@ -1402,12 +1414,13 @@ function renderCodex() {
     <div class="codex-head">
       <div class="ring" style="--p:${got / total * 100}"><span>${Math.round(got / total * 100)}%</span></div>
       <div><div class="p-title" style="margin:0">${esc(s.name)}의 도감</div>
-        <div class="muted">${esc(s.name)}이(가) 발견한 물품 ${got} / ${total}<br>상점 구매·탐사로 새 물품을 발견해요</div></div>
+        <div class="muted">${jo(esc(s.name),'이','가')} 발견한 물품 ${got} / ${total}<br>상점 구매·탐사로 새 물품을 발견해요</div></div>
     </div>
     <div class="cx-detail" id="cxDetail"></div>
     ${group('🍽️ 외계 식량', ITEMS.filter(i => i.cat === 'food'))}
     ${group('🎮 놀이 장비', ITEMS.filter(i => i.cat === 'toy'))}
     ${group('🧴 관리 용품', ITEMS.filter(i => i.cat === 'care'))}
+    ${group('🌱 우주 씨앗', ITEMS.filter(i => i.cat === 'seed'))}
     ${group('✨ 특수 물품', ITEMS.filter(i => i.cat === 'special'))}
     ${group('🏺 탐사 유물', RELICS)}`;
   $$('#panel-codex [data-cx]').forEach(el => el.onclick = () => {
@@ -1471,6 +1484,22 @@ function renderHelp() {
     <p>하늘에 떠 있는 <b>UFO를 클릭</b>하거나 <b>여행</b> 버튼을 누르면 다른 행성으로 여행을 갈 수 있어요 (✦25 · 에너지 10, 집으로 돌아갈 때는 무료). 처음 가는 행성에선 보상을 받고, 그 행성에서만 나오는 유물을 탐사로 찾을 수 있어요. 장난감은 고향 행성에 놓여 있어요.</p>
     <h6>🌍 행성마다 다른 중력</h6>
     <p>중력이 약한 <b>달·수성·화성</b>에서는 높이 뛰고 둥실둥실 천천히 떨어지며 깡충깡충 걸어요. 중력이 강한 <b>목성</b>에서는 낮게 뛰고 쿵 떨어지며 느릿느릿 걷고 더 빨리 지쳐요. 외계인을 던져 보면 차이를 확실히 느낄 수 있어요!</p>
+    <h6>📚 행성 학습</h6>
+    <p>여행 간 곳에서 <b>학습</b> 탭을 열면 그곳의 실제 과학 사실 카드 5장을 읽을 수 있어요. 다 읽으면 퀴즈가 열리고, 3문제를 모두 맞히면 그곳의 <b>🎓 박사</b>가 돼요.</p>
+    <h6>🧬 진화</h6>
+    <p>Lv.10이 되면 키운 방식에 따라 진화해요. 많이 놀아주면 <b>🎈 장난꾸러기형</b>(놀이 행복도 1.5배), 탐사·여행을 많이 하면 <b>🧭 탐험가형</b>(탐사 25초·유물 UP), 잘 먹이면 <b>🍩 통통형</b>(음식 1.3배).</p>
+    <h6>🥚 알 낳기</h6>
+    <p>Lv.20이 되면 성장 탭에서 알을 낳아 다음 세대를 키울 수 있어요. 부모는 명예의 전당에 남고, 아기는 경험치 보너스를 받아요.</p>
+    <h6>🎓 훈련</h6>
+    <p><b>훈련</b> 버튼으로 앉아·점프·빙글·손 흔들기를 가르쳐요. 처음엔 자주 실패하지만, 반복하면 별이 늘고 점점 잘해요.</p>
+    <h6>🏗️ 기지 · 🌱 텃밭</h6>
+    <p>기지 탭에서 고향에 돔 집·텃밭·안테나·망원경을 지어요. 텃밭에 씨앗을 심으면 실제 시간이 지나 음식을 수확해요.</p>
+    <h6>🌌 숨은 장소</h6>
+    <p>Lv.8이면 <b>소행성대</b>, Lv.15나 웜홀 열쇠가 있으면 <b>블랙홀 근처</b>, 태양계 8곳을 다 가 보면 <b>안드로메다</b>에 갈 수 있어요.</p>
+    <h6>🛍️ 떠돌이 상인 · ⚠️ 우주 재난</h6>
+    <p>가끔 상인이 할인 물건과 전용 물건(황금 씨앗·행운의 부적)을 팔러 와요. 유성우나 태양 폭풍 경보가 뜨면 10초 안에 <b>대피하기</b>를 눌러 돔 집이나 UFO로 피신시켜요.</p>
+    <h6>🏆 업적 · 칭호</h6>
+    <p>업적을 달성하면 보상과 칭호를 받아요. 업적 탭에서 칭호를 달면 이름 옆에 표시돼요. 외계인이 쓴 하루 기록은 <b>일기</b> 탭에서 볼 수 있어요.</p>
     <h6>📈 성장</h6>
     <p>경험치가 차면 레벨이 올라요. 레벨이 오를수록 몸이 커지고, 먹는 양이 늘고, 하는 말이 다양해지고, 더 활발히 움직여요. Lv.6부터 점프, Lv.12부터 회전 묘기를 해요.</p>
     <div class="tip">💡 <b>팁</b> — 행복도가 70 이상이면 경험치를 20% 더 받아요. 접속하지 않는 동안에도 시간은 천천히 흘러요(최대 8시간).</div>
@@ -1520,19 +1549,21 @@ function openTravel() {
   const s = G.state; if (!s || G.traveling) return;
   const cards = Object.entries(PLANETS).map(([k, p]) => {
     const here = k === s.location, home = k === s.planet, visited = !!s.visited[k];
+    const locked = p.hidden && !p.unlock(s);
     const g = gravG(k);
     const feel = g < 0.5 ? '🪶 둥실둥실' : g > 1.5 ? '🪨 무거워요' : '🙂 보통';
-    return `<button class="trip ${here ? 'here' : ''}" data-trip="${k}" ${here ? 'disabled' : ''}>
+    return `<button class="trip ${here ? 'here' : ''} ${locked ? 'locked' : ''} ${p.hidden ? 'hidden-loc' : ''}" data-trip="${k}" ${here || locked ? 'disabled' : ''}>
       <div class="planet-ball ${p.ring ? 'ring' : ''}" style="${planetBallStyle(p)}"></div>
       <b>${p.name}</b>
-      <small>중력 ${p.gravity} · ${feel}</small>
+      <small>${locked ? `🔒 ${p.unlockText}` : `중력 ${p.gravity} · ${feel}`}</small>
+      ${p.hidden && !locked ? `<small class="trip-cost">✦${travelCost(k)}</small>` : ''}
       <span class="trip-tags">${here ? '<i class="t-here">현재 위치</i>' : ''}${home ? '<i class="t-home">🏠 고향</i>' : ''}${!visited ? '<i class="t-new">NEW</i>' : ''}</span>
     </button>`;
   }).join('');
   openModal(`
     <div class="travel-head"><img src="assets/ufo.png" alt=""><div>
       <h3>UFO 여행</h3>
-      <p>${esc(s.name)}와(과) 함께 갈 행성을 골라요<br><span class="muted">비용 ✦${TRAVEL_COST} · 에너지 ${TRAVEL_ENERGY} (고향으로 돌아갈 땐 무료)</span></p>
+      <p>${jo(esc(s.name),'과','와')} 함께 갈 곳을 골라요<br><span class="muted">비용 ✦${TRAVEL_COST} (숨은 장소 ✦60) · 에너지 ${TRAVEL_ENERGY} · 고향으로 돌아갈 땐 무료</span></p>
     </div></div>
     <div class="trip-grid">${cards}</div>
     <button class="btn ghost block" data-close style="margin-top:14px">닫기</button>`);
@@ -1547,10 +1578,11 @@ async function travelTo(dest) {
   if (!s || G.traveling || dest === s.location) return;
   if (a.busy || a.held) return toast('지금은 출발할 수 없어요', 'bad');
   const free = dest === s.planet;
-  if (!free && s.coins < TRAVEL_COST) return toast('스타코인이 부족해요', 'bad');
+  const cost = travelCost(dest);
+  if (!free && s.coins < cost) return toast('스타코인이 부족해요', 'bad');
   if (!free && s.stats.energy < TRAVEL_ENERGY) return toast('너무 피곤해서 여행을 못 가요. 재워주세요!', 'bad');
   closeModal();
-  if (!free) { s.coins -= TRAVEL_COST; s.stats.energy -= TRAVEL_ENERGY; }
+  if (!free) { s.coins -= cost; s.stats.energy -= TRAVEL_ENERGY; }
   G.traveling = true; a.busy = true; a.target = null; a.playing = null; a.vx = 0;
   if (s.sleeping) { s.sleeping = false; applyAlienLevel(); }
   updateActionButtons(); renderHud();
@@ -1563,7 +1595,7 @@ async function travelTo(dest) {
   const ufoY = clamp(groundY(a.x) - h - uh - 120, hudBottom() + 8, G.geo.H * 0.45);
   await moveUfo(a.x, ufoY, 1300);
   beam(true, a.x, ufoY);
-  say(s.level < 5 ? '뀨?! 뀨우우~!' : pick(['우와! 빨려 올라간다~', `${to.name}(으)로 출발!`, '같이 여행 가자!']), 1800);
+  say(s.level < 5 ? '뀨?! 뀨우우~!' : pick(['우와! 빨려 올라간다~', `${jo(to.name,'으로','로')} 출발!`, '같이 여행 가자!']), 1800);
   a.beam = groundY(a.x) + 10 - h - (ufoY + uh * 0.55);
   await sleepMs(1700);
   $('#alien').classList.add('away');
