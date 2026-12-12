@@ -395,3 +395,39 @@ input{font:inherit;color:inherit}
 .qb-sep{flex:0 0 1px;background:var(--line);margin:4px 2px}
 .fx-apply{position:absolute;font-size:34px;transform:translate(-50%,0);animation:applyIt 1.2s ease forwards}
 @keyframes applyIt{0%{opacity:0;transform:translate(-50%,-20px) scale(.6)}25%{opacity:1;transform:translate(-50%,0) scale(1.15)}60%{opacity:1;transform:translate(-50%,10px) scale(1) rotate(-15deg)}100%{opacity:0;transform:translate(-50%,30px) scale(.4) rotate(20deg)}}
+
+/* ===== UFO 여행 ===== */
+.ufo{position:absolute;left:0;top:0;z-index:9;width:clamp(130px,18vw,210px);cursor:pointer;will-change:transform}
+.ufo img{display:block;width:100%;filter:drop-shadow(0 10px 18px rgba(0,0,0,.55)) drop-shadow(0 0 18px rgba(103,232,249,.25))}
+.ufo.parked img{animation:ufoHover 3.2s ease-in-out infinite}
+.ufo:hover img{filter:drop-shadow(0 10px 18px rgba(0,0,0,.55)) drop-shadow(0 0 22px rgba(167,139,250,.9))}
+@keyframes ufoHover{0%,100%{transform:translateY(0) rotate(-2deg)}50%{transform:translateY(-10px) rotate(2deg)}}
+.beam{position:absolute;z-index:4;width:150px;margin-left:-75px;pointer-events:none;opacity:0;transform-origin:top;transform:scaleY(0);
+  transition:opacity .4s,transform .5s cubic-bezier(.3,1.2,.5,1);
+  background:linear-gradient(to bottom,rgba(165,243,252,.75),rgba(103,232,249,.25) 70%,rgba(103,232,249,.05));
+  clip-path:polygon(32% 0,68% 0,100% 100%,0 100%);filter:blur(1px)}
+.beam::after{content:"";position:absolute;inset:0;background:repeating-linear-gradient(to bottom,rgba(255,255,255,.25) 0 3px,transparent 3px 14px);animation:beamScroll .6s linear infinite}
+@keyframes beamScroll{to{background-position:0 -14px}}
+.beam.on{opacity:1;transform:scaleY(1)}
+.warp{position:absolute;inset:0;z-index:20;pointer-events:none;opacity:0;transition:opacity .45s;display:grid;place-items:center;
+  background:radial-gradient(circle at 50% 50%,rgba(99,102,241,.35),#02030a 70%)}
+.warp.on{opacity:1}
+.warp-lines{position:absolute;inset:-50%;background:repeating-conic-gradient(from 0deg,rgba(255,255,255,.0) 0 3deg,rgba(200,220,255,.35) 3deg 3.4deg,rgba(255,255,255,0) 3.4deg 9deg);
+  -webkit-mask:radial-gradient(circle,transparent 8%,#000 30%);mask:radial-gradient(circle,transparent 8%,#000 30%);animation:warpZoom .6s linear infinite}
+@keyframes warpZoom{from{transform:scale(1) rotate(0)}to{transform:scale(1.4) rotate(4deg)}}
+.warp-text{position:relative;font-size:26px;font-weight:900;letter-spacing:-.02em;text-shadow:0 0 20px rgba(139,92,246,.9)}
+.warp-text span{color:#67e8f9;margin:0 10px}
+.modal-card.wide{width:min(600px,94vw);text-align:left}
+.travel-head{display:flex;gap:14px;align-items:center;margin-bottom:14px}
+.travel-head img{width:110px;filter:drop-shadow(0 0 16px rgba(103,232,249,.4))}
+.travel-head h3{margin:0 0 4px}.travel-head p{margin:0}
+.trip-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+.trip{position:relative;padding:14px 6px 12px;border-radius:16px;border:1px solid var(--line);background:var(--panel-2);text-align:center;transition:.2s}
+.trip:hover:not(:disabled){border-color:rgba(103,232,249,.7);transform:translateY(-3px);background:rgba(34,211,238,.08)}
+.trip:disabled{opacity:.55;cursor:default}
+.trip b{display:block;font-size:14px}
+.trip small{display:block;font-size:11px;color:var(--muted);margin-top:3px}
+.trip-tags{position:absolute;top:6px;left:6px;right:6px;display:flex;gap:3px;flex-wrap:wrap}
+.trip-tags i{font-style:normal;font-size:9.5px;font-weight:800;padding:2px 6px;border-radius:6px}
+.t-here{background:rgba(139,92,246,.5)}.t-home{background:rgba(52,211,153,.3);color:#d1fae5}.t-new{background:#f43f5e;color:#fff;margin-left:auto}
+@media (max-width:600px){.trip-grid{grid-template-columns:repeat(2,1fr)}}

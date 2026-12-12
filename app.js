@@ -501,6 +501,9 @@ function migrate(s) {
   s.inventory = s.inventory || {}; s.codex = s.codex || {}; s.found = s.found || {};
   s.counts = Object.assign({ fed: 0, pets: 0, plays: 0, explores: 0 }, s.counts);
   s.toys = s.toys || {};
+  s.location = s.location || s.planet;          // 지금 있는 행성 (planet = 고향)
+  s.visited = s.visited || {};
+  s.visited[s.planet] = s.visited[s.planet] || s.born || Date.now();
   ITEMS.filter(i => i.cat === 'toy').forEach(i => {
     if (s.inventory[i.id]) { s.toys[i.id] = s.toys[i.id] || Date.now(); delete s.inventory[i.id]; }
   });
@@ -532,7 +535,8 @@ function startGame(state, image, isNew = false) {
 function stopGame() {
   G.timers.forEach(clearInterval); G.timers = [];
   cancelAnimationFrame(G.raf);
-  G.state = null;
+  G.state = null; G.traveling = false;
+  $('#warp')?.classList.remove('on'); $('#beam')?.classList.remove('on'); $('#alien')?.classList.remove('away');
 }
 
 /* --- 저장 --- */
@@ -555,7 +559,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden && G.s
 /* --- 장면(행성 + 우주) --- */
 let sceneStarsInit = false;
 function buildScene() {
-  const p = PLANETS[G.state.planet];
+  const p = PLANETS[G.state.location];
   if (!sceneStarsInit) { starfield($('#sceneStars'), { density: 0.00035 }); sceneStarsInit = true; }
 
   const surf = $('#planetSurface');
@@ -603,6 +607,7 @@ function buildScene() {
   }
   layoutSurface();
   placeToys();
+  if (!G.traveling) parkUfo(true);
 }
 function layoutSurface() {
   const sc = $('#scene'), W = sc.clientWidth, H = sc.clientHeight;
@@ -610,7 +615,7 @@ function layoutSurface() {
   G.geo = { W, H, R, cx: W / 2, top: H * 0.68 };
   const surf = $('#planetSurface');
   Object.assign(surf.style, { width: R * 2 + 'px', height: R * 2 + 'px', left: (W / 2 - R) + 'px', top: G.geo.top + 'px' });
-  const p = G.state && PLANETS[G.state.planet];
+  const p = G.state && PLANETS[G.state.location];
   if (p && p.texture) {
     // 사진 속 원반이 표면 원과 정확히 겹치도록 크기/위치 계산
     const k = (2 * R) / p.disc.d;
@@ -661,10 +666,11 @@ function updateAlien(t, dt) {
       const range = W * (0.06 + lv * 0.022);
       a.target = clamp(a.x + rand(-range, range), w * 0.6 + 20, W - w * 0.6 - 20);
       if (lv >= 6 && Math.random() < (lv - 5) * 0.035) doJump(lv);
+      else if (gravG() < 0.5 && Math.random() < 0.45) doJump(1, 0.55);   // 저중력: 깡충깡충
       if (lv >= 12 && Math.random() < 0.12) flash('spin', 800);
     }
     if (a.target != null) {
-      const speed = a.playing ? Math.max(110, 20 + lv * 12) : 10 + lv * 7;
+      const speed = (a.playing ? Math.max(110, 20 + lv * 12) : 10 + lv * 7) * walkMul();
       const dir = Math.sign(a.target - a.x);
       a.flip = dir < 0;
       a.x += dir * speed * dt;
@@ -676,8 +682,14 @@ function updateAlien(t, dt) {
       }
     }
   }
+  // UFO 빔
+  if (a.beam != null) {
+    a.jump += (a.beam - a.jump) * Math.min(1, dt * 2.2);
+    a.jumpV = 0; a.vx = 0;
+    a.tilt = Math.sin(t / 260) * 10;
+  }
   // 점프 / 던지기 물리
-  if (!a.held) {
+  else if (!a.held) {
     if (a.jump > 0 || a.jumpV > 0) {
       a.jumpV -= planetGravity() * dt; a.jump += a.jumpV * dt;
       a.x += a.vx * dt;
@@ -707,12 +719,15 @@ function updateAlien(t, dt) {
   el.classList.toggle('flip', a.flip);
   el.classList.toggle('walking', a.target != null && a.jump === 0 && !s.sleeping && !a.held);
 }
-/* 행성 중력에 따라 낙하 속도가 달라짐 (달은 둥실둥실, 목성은 빠르게) */
-function planetGravity() {
-  const g = parseFloat(PLANETS[G.state.planet].gravity) || 1;
-  return 700 + 900 * Math.min(g, 2.5) / 2.5;
-}
-function doJump(lv) { G.alien.jumpV = 260 + lv * 12; G.alien.jump = 0.01; }
+/* ---- 행성별 중력 ----
+   중력이 약하면: 높이·천천히 점프, 둥실둥실 떨어짐, 걸을 때 깡충깡충, 덜 지침
+   중력이 강하면: 낮게 점프, 빨리 떨어짐, 느릿느릿 걷기, 더 빨리 지침 */
+function gravG(planet) { return parseFloat(PLANETS[planet || G.state.location].gravity) || 1; }
+function planetGravity() { return 1000 * Math.pow(gravG(), 0.6); }          // px/s²
+function walkMul(g = gravG()) { return clamp(1.3 - 0.3 * g, 0.55, 1.25); }
+function energyMul(g = gravG()) { return 0.6 + 0.4 * g; }
+function jumpHeight(g = gravG()) { return (330 ** 2) / (2 * 1000 * Math.pow(g, 0.6)); }
+function doJump(lv, mul = 1) { G.alien.jumpV = (260 + lv * 12) * mul; G.alien.jump = 0.01; }
 function flash(cls, ms) {
   const el = $('#alien'); el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
   setTimeout(() => el.classList.remove(cls), ms);
@@ -780,7 +795,7 @@ function decay(sec) {
   const sadBoost = (st.full < 20 ? 0.04 : 0) + (st.clean < 20 ? 0.02 : 0);
   st.happy = clamp(st.happy - (0.028 + sadBoost) * sec, 0, 100);
   if (s.sleeping) st.energy = clamp(st.energy + 0.45 * sec, 0, 100);
-  else st.energy = clamp(st.energy - 0.02 * sec, 0, 100);
+  else st.energy = clamp(st.energy - 0.02 * energyMul() * sec, 0, 100);
 }
 let tickN = 0;
 function tick() {
@@ -845,7 +860,7 @@ function currentLine() {
     return line;
   }
   const pool = LINES.filter(l => s.level >= l.lv).flatMap(l => l.t);
-  return pick(pool).replaceAll('{name}', s.name).replaceAll('{planet}', PLANETS[s.planet].name);
+  return pick(pool).replaceAll('{name}', s.name).replaceAll('{planet}', PLANETS[s.location].name);
 }
 
 /* --- 상호작용 --- */
@@ -1022,7 +1037,7 @@ function explorationResult() {
   const s = G.state, lv = s.level;
   let item, isRelic = Math.random() < 0.55 + lv * 0.01;
   if (isRelic) {
-    const pool = RELICS.filter(r => !r.planet || r.planet === s.planet);
+    const pool = RELICS.filter(r => !r.planet || r.planet === s.location);
     const rareBoost = lv >= 15 ? 2 : 1;
     const weighted = pool.flatMap(r => Array(r.rarity === 3 ? 1 * rareBoost : r.rarity === 2 ? 4 : 8).fill(r));
     item = pick(weighted);
@@ -1109,6 +1124,7 @@ G.toyCd = {};
 function placeToys() {
   const box = $('#toys'); if (!box || !G.state) return;
   box.innerHTML = '';
+  if (G.state.location !== G.state.planet) return;      // 장난감은 고향 행성에 놓여 있음
   Object.keys(G.state.toys).forEach(id => {
     const it = ITEM_MAP[id], info = TOY_INFO[id]; if (!it || !info) return;
     const el = document.createElement('div');
@@ -1136,6 +1152,7 @@ function toySay(id, text) {
 function playWithToy(id) {
   const s = G.state, a = G.alien, it = ITEM_MAP[id];
   if (!s.toys[id]) return;
+  if (s.location !== s.planet) return toast(`장난감은 고향(${PLANETS[s.planet].name})에 있어요. 🛸 집에 돌아가서 놀아요!`, 'bad');
   if (s.sleeping) return toast(`${s.name}이(가) 자는 중이에요`, 'bad');
   if (a.busy) return toast('탐사 중이에요', 'bad');
   if (a.held) return;
@@ -1197,7 +1214,8 @@ function renderHud() {
   $('#hudLv').textContent = s.level;
   $('#hudLvRing').style.setProperty('--p', s.level >= MAX_LV ? 100 : (s.xp / xpNeed(s.level)) * 100);
   $('#hudName').textContent = s.name;
-  $('#hudSub').textContent = `${stageOf(s.level).name} · ${PLANETS[s.planet].name}`;
+  const loc = PLANETS[s.location];
+  $('#hudSub').textContent = `${stageOf(s.level).name} · ${loc.name}${s.location !== s.planet ? ' 여행 중' : ''} · 중력 ${loc.gravity}`;
   $('#hudCoins').textContent = fmt(s.coins);
   STAT_DEF.forEach(d => {
     const v = s.stats[d.k], el = $(`[data-stat="${d.k}"]`);
@@ -1212,9 +1230,10 @@ function updateActionButtons() {
   const left = Math.ceil((s.exploreReadyAt - Date.now()) / 1000);
   const cd = $('#exploreCd');
   cd.classList.toggle('show', left > 0 || G.alien?.busy);
-  cd.textContent = G.alien?.busy ? '탐사 중' : left > 0 ? `${left}s` : '';
+  cd.textContent = G.traveling ? '여행 중' : G.alien?.busy ? '탐사 중' : left > 0 ? `${left}s` : '';
   $('#actExplore').disabled = left > 0 || s.sleeping || G.alien?.busy;
   $('#actPlay').disabled = s.sleeping || G.alien?.busy;
+  $('#actTravel').disabled = !!G.alien?.busy || !!G.traveling;
   $('#actSleep').classList.toggle('on', s.sleeping);
   $('#actSleep').innerHTML = s.sleeping ? '<span>☀️</span>깨우기' : '<span>🌙</span>재우기';
 }
@@ -1266,7 +1285,8 @@ function ageText(born) {
   return `${Math.floor(h / 24)}일 ${h % 24}시간`;
 }
 function renderInfo() {
-  const s = G.state, p = PLANETS[s.planet], lv = s.level, st = stageOf(lv);
+  const s = G.state, p = PLANETS[s.location], lv = s.level, st = stageOf(lv);
+  const g = gravG(), home = PLANETS[s.planet];
   const need = xpNeed(lv), [mi, mt] = moodText(s.stats);
   const codexN = Object.keys(s.codex).length;
   $('#panel-info').innerHTML = `
@@ -1303,12 +1323,17 @@ function renderInfo() {
       </div>
     </div>
     <div class="section">
-      <h5>서식지 · ${p.name}</h5>
+      <h5>현재 위치 · ${p.name}${s.location !== s.planet ? ' (여행 중)' : ' (고향)'}</h5>
       <div class="kv">
         <div><small>중력</small><b>${p.gravity}</b></div>
         <div><small>온도</small><b>${p.temp}</b></div>
+        <div><small>점프 높이</small><b>${Math.round(jumpHeight(g) / jumpHeight(1) * 100)}%</b></div>
+        <div><small>걷는 속도</small><b>${Math.round(walkMul(g) / walkMul(1) * 100)}%</b></div>
+        <div><small>지치는 속도</small><b>${Math.round(energyMul(g) * 100)}%</b></div>
         <div><small>하루 길이</small><b>${p.day}</b></div>
-        <div><small>도감 수집</small><b>${codexN} / ${ALL_ITEMS.length}</b></div>
+        <div><small>고향</small><b>${home.name}</b></div>
+        <div><small>방문한 행성</small><b>${Object.keys(s.visited).length} / ${Object.keys(PLANETS).length}</b></div>
+        <div class="wide"><small>도감 수집</small><b>${codexN} / ${ALL_ITEMS.length}</b></div>
       </div>
     </div>
     <div class="section">
@@ -1442,6 +1467,10 @@ function renderHelp() {
     <p>외계 식량, 놀이 장비, 관리 용품, 특수 물품을 팔아요. 구매한 아이템은 화면 아래 <b>보유 아이템</b>을 클릭해 사용해요.</p>
     <h6>📖 도감</h6>
     <p>외계인이 처음 손에 넣은 물품이 기록돼요. 행성마다 그곳에서만 발견되는 유물이 있어요!</p>
+    <h6>🛸 UFO 여행</h6>
+    <p>하늘에 떠 있는 <b>UFO를 클릭</b>하거나 <b>여행</b> 버튼을 누르면 다른 행성으로 여행을 갈 수 있어요 (✦25 · 에너지 10, 집으로 돌아갈 때는 무료). 처음 가는 행성에선 보상을 받고, 그 행성에서만 나오는 유물을 탐사로 찾을 수 있어요. 장난감은 고향 행성에 놓여 있어요.</p>
+    <h6>🌍 행성마다 다른 중력</h6>
+    <p>중력이 약한 <b>달·수성·화성</b>에서는 높이 뛰고 둥실둥실 천천히 떨어지며 깡충깡충 걸어요. 중력이 강한 <b>목성</b>에서는 낮게 뛰고 쿵 떨어지며 느릿느릿 걷고 더 빨리 지쳐요. 외계인을 던져 보면 차이를 확실히 느낄 수 있어요!</p>
     <h6>📈 성장</h6>
     <p>경험치가 차면 레벨이 올라요. 레벨이 오를수록 몸이 커지고, 먹는 양이 늘고, 하는 말이 다양해지고, 더 활발히 움직여요. Lv.6부터 점프, Lv.12부터 회전 묘기를 해요.</p>
     <div class="tip">💡 <b>팁</b> — 행복도가 70 이상이면 경험치를 20% 더 받아요. 접속하지 않는 동안에도 시간은 천천히 흘러요(최대 8시간).</div>
@@ -1449,6 +1478,145 @@ function renderHelp() {
 }
 
 function esc(t) { return String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+/* =========================================================
+   5. UFO 여행
+   ========================================================= */
+const TRAVEL_COST = 25, TRAVEL_ENERGY = 10;
+const ufoEl = $('#ufo'), beamEl = $('#beam');
+const sleepMs = ms => new Promise(r => setTimeout(r, ms));
+function ufoSize() { return { w: ufoEl.offsetWidth || 200, h: ufoEl.offsetHeight || 80 }; }
+function moveUfo(x, y, ms = 1400) {
+  const { w } = ufoSize();
+  ufoEl.style.transition = ms ? `transform ${ms}ms cubic-bezier(.45,0,.25,1)` : 'none';
+  ufoEl.style.transform = `translate(${x - w / 2}px, ${y}px)`;
+  ufoEl.dataset.x = x; ufoEl.dataset.y = y;
+  return sleepMs(ms);
+}
+function hudBottom() {
+  const hud = $('.hud-top').getBoundingClientRect(), sc = $('#scene').getBoundingClientRect();
+  return hud.bottom - sc.top;
+}
+function parkUfo(instant) {
+  if (!G.geo) return Promise.resolve();
+  ufoEl.classList.add('parked');
+  // 위쪽 정보창(HUD) 아래 하늘에 세워둠
+  const y = Math.max(G.geo.H * 0.16, hudBottom() + 14);
+  return moveUfo(G.geo.W * 0.2, Math.min(y, G.geo.H * 0.4), instant ? 0 : 1400);
+}
+function beam(on, x, ufoY) {
+  if (on) {
+    const { h } = ufoSize();
+    const top = ufoY + h * 0.72, bottom = groundY(x) + 6;
+    Object.assign(beamEl.style, { left: x + 'px', top: top + 'px', height: Math.max(bottom - top, 10) + 'px' });
+  }
+  beamEl.classList.toggle('on', on);
+}
+
+ufoEl.addEventListener('click', () => { if (!G.traveling && !G.alien?.busy) openTravel(); });
+$('#actTravel').onclick = () => openTravel();
+
+function openTravel() {
+  const s = G.state; if (!s || G.traveling) return;
+  const cards = Object.entries(PLANETS).map(([k, p]) => {
+    const here = k === s.location, home = k === s.planet, visited = !!s.visited[k];
+    const g = gravG(k);
+    const feel = g < 0.5 ? '🪶 둥실둥실' : g > 1.5 ? '🪨 무거워요' : '🙂 보통';
+    return `<button class="trip ${here ? 'here' : ''}" data-trip="${k}" ${here ? 'disabled' : ''}>
+      <div class="planet-ball ${p.ring ? 'ring' : ''}" style="${planetBallStyle(p)}"></div>
+      <b>${p.name}</b>
+      <small>중력 ${p.gravity} · ${feel}</small>
+      <span class="trip-tags">${here ? '<i class="t-here">현재 위치</i>' : ''}${home ? '<i class="t-home">🏠 고향</i>' : ''}${!visited ? '<i class="t-new">NEW</i>' : ''}</span>
+    </button>`;
+  }).join('');
+  openModal(`
+    <div class="travel-head"><img src="assets/ufo.png" alt=""><div>
+      <h3>UFO 여행</h3>
+      <p>${esc(s.name)}와(과) 함께 갈 행성을 골라요<br><span class="muted">비용 ✦${TRAVEL_COST} · 에너지 ${TRAVEL_ENERGY} (고향으로 돌아갈 땐 무료)</span></p>
+    </div></div>
+    <div class="trip-grid">${cards}</div>
+    <button class="btn ghost block" data-close style="margin-top:14px">닫기</button>`);
+  $('#modalCard').classList.add('wide');
+  $$('#modalCard [data-trip]').forEach(b => b.onclick = () => travelTo(b.dataset.trip));
+}
+const _closeModal = closeModal;
+closeModal = function () { $('#modalCard').classList.remove('wide'); _closeModal(); };
+
+async function travelTo(dest) {
+  const s = G.state, a = G.alien;
+  if (!s || G.traveling || dest === s.location) return;
+  if (a.busy || a.held) return toast('지금은 출발할 수 없어요', 'bad');
+  const free = dest === s.planet;
+  if (!free && s.coins < TRAVEL_COST) return toast('스타코인이 부족해요', 'bad');
+  if (!free && s.stats.energy < TRAVEL_ENERGY) return toast('너무 피곤해서 여행을 못 가요. 재워주세요!', 'bad');
+  closeModal();
+  if (!free) { s.coins -= TRAVEL_COST; s.stats.energy -= TRAVEL_ENERGY; }
+  G.traveling = true; a.busy = true; a.target = null; a.playing = null; a.vx = 0;
+  if (s.sleeping) { s.sleeping = false; applyAlienLevel(); }
+  updateActionButtons(); renderHud();
+  const from = PLANETS[s.location], to = PLANETS[dest];
+  const h = $('#alien').offsetHeight;
+  const { h: uh } = ufoSize();
+
+  // 1) UFO가 외계인 위로 날아와서 빔으로 태움
+  ufoEl.classList.remove('parked');
+  const ufoY = clamp(groundY(a.x) - h - uh - 120, hudBottom() + 8, G.geo.H * 0.45);
+  await moveUfo(a.x, ufoY, 1300);
+  beam(true, a.x, ufoY);
+  say(s.level < 5 ? '뀨?! 뀨우우~!' : pick(['우와! 빨려 올라간다~', `${to.name}(으)로 출발!`, '같이 여행 가자!']), 1800);
+  a.beam = groundY(a.x) + 10 - h - (ufoY + uh * 0.55);
+  await sleepMs(1700);
+  $('#alien').classList.add('away');
+  beam(false);
+  await sleepMs(350);
+
+  // 2) 날아가서 워프
+  await moveUfo(G.geo.W + 260, -160, 1100);
+  $('#warp').classList.add('on');
+  $('#warpText').innerHTML = `${from.name} <span>➜</span> ${to.name}`;
+  await sleepMs(900);
+  s.location = dest;
+  buildScene();
+  a.x = G.geo.W / 2;
+  await sleepMs(900);
+  $('#warp').classList.remove('on');
+
+  // 3) 새 행성에 도착해서 빔으로 내려줌
+  await moveUfo(-260, -160, 0);
+  const ufoY2 = clamp(groundY(a.x) - h - uh - 120, hudBottom() + 8, G.geo.H * 0.45);
+  await moveUfo(a.x, ufoY2, 1400);
+  beam(true, a.x, ufoY2);
+  a.jump = groundY(a.x) + 10 - h - (ufoY2 + uh * 0.55);
+  a.beam = a.jump;
+  $('#alien').classList.remove('away');
+  await sleepMs(300);
+  a.beam = 0;
+  await sleepMs(1700);
+  a.beam = null; a.jump = 0; a.tilt = 0;
+  beam(false);
+  flash('squish', 400);
+
+  // 4) 도착 반응 + 중력 체감
+  const g = gravG();
+  const firstVisit = !s.visited[dest];
+  s.visited[dest] = s.visited[dest] || Date.now();
+  if (firstVisit) {
+    s.coins += 30; gainXp(15);
+    toast(`🛸 처음 온 행성! ${to.name} 여행 도장 +1 · ✦30`, 'good');
+  } else toast(`🛸 ${to.name} 도착 · 중력 ${to.gravity}`, 'good');
+  const lineByG = g < 0.5 ? ['몸이 둥실둥실 가벼워!', '와! 엄청 높이 뛸 수 있겠어!', '깡충깡충~ 중력이 약해!']
+    : g > 1.5 ? ['으으… 몸이 너무 무거워!', '중력이 세서 걷기 힘들어…', '발이 땅에 붙은 것 같아!']
+    : [`여기가 ${to.name}이구나!`, '공기(?)가 다르네!', '신기한 곳이다!'];
+  if (dest === s.planet) say(s.level < 5 ? '뀨~♪ (집이다!)' : '역시 고향이 최고야!');
+  else say(s.level < 5 ? (g < 0.5 ? '뀨우~ (둥실)' : g > 1.5 ? '뀨…(무거워)' : '뀨?! (신기)') : pick(lineByG), 3000);
+  setTimeout(() => { if (!a.held && G.state) doJump(Math.max(s.level, 4)); }, 900);   // 중력 차이를 보여주는 점프
+  popFx('✨', 4);
+
+  await parkUfo();
+  G.traveling = false; a.busy = false;
+  a.idleUntil = performance.now() + 2500;
+  renderAll(); saveGame();
+}
 
 /* =========================================================
    시작: 자동 로그인
