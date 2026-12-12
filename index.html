@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>외계인 키우기</title>
+<link rel="preconnect" href="https://cdn.jsdelivr.net" />
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<canvas id="bgStars"></canvas>
+<div class="nebula"></div>
+
+<!-- ================= 로그인 / 회원가입 ================= -->
+<section id="screen-auth" class="screen active">
+  <div class="auth-wrap">
+    <div class="brand">
+      <div class="brand-ufo">
+        <svg viewBox="0 0 120 80" aria-hidden="true">
+          <defs>
+            <linearGradient id="ufoG" x1="0" x2="1"><stop offset="0" stop-color="#a78bfa"/><stop offset="1" stop-color="#22d3ee"/></linearGradient>
+          </defs>
+          <ellipse cx="60" cy="34" rx="22" ry="20" fill="rgba(167,139,250,.35)" stroke="#c4b5fd" stroke-width="2"/>
+          <ellipse cx="60" cy="46" rx="52" ry="14" fill="url(#ufoG)"/>
+          <circle cx="30" cy="47" r="3.5" fill="#fff"/><circle cx="60" cy="50" r="3.5" fill="#fff"/><circle cx="90" cy="47" r="3.5" fill="#fff"/>
+          <path d="M44 60 L30 80 L90 80 L76 60Z" fill="rgba(34,211,238,.18)"/>
+        </svg>
+      </div>
+      <h1>외계인 키우기</h1>
+      <p>나만의 외계인을 그리고, 행성에서 함께 자라요</p>
+    </div>
+
+    <div class="card auth-card">
+      <div class="seg" role="tablist">
+        <button class="seg-btn active" data-auth-tab="login">로그인</button>
+        <button class="seg-btn" data-auth-tab="signup">회원가입</button>
+        <span class="seg-indicator"></span>
+      </div>
+
+      <form id="loginForm" class="auth-form active" autocomplete="on">
+        <label class="field">
+          <span>아이디</span>
+          <input id="loginId" type="text" placeholder="아이디를 입력하세요" autocomplete="username" />
+        </label>
+        <label class="field">
+          <span>비밀번호</span>
+          <input id="loginPw" type="password" placeholder="비밀번호를 입력하세요" autocomplete="current-password" />
+        </label>
+        <p class="form-msg" id="loginMsg"></p>
+        <button type="submit" class="btn primary block" id="loginBtn" disabled>로그인</button>
+      </form>
+
+      <form id="signupForm" class="auth-form" autocomplete="off">
+        <label class="field">
+          <span>아이디 입력</span>
+          <input id="signupId" type="text" placeholder="영문·숫자·한글·_ 3~16자" autocomplete="off" />
+        </label>
+        <label class="field">
+          <span>비밀번호 입력</span>
+          <input id="signupPw" type="password" placeholder="4자 이상" autocomplete="new-password" />
+        </label>
+        <p class="form-msg" id="signupMsg"></p>
+        <button type="submit" class="btn primary block" id="signupBtn" disabled>회원가입</button>
+      </form>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 외계인 설정 ================= -->
+<section id="screen-setup" class="screen">
+  <div class="setup-wrap">
+    <header class="setup-head">
+      <div>
+        <p class="eyebrow">STEP 1 · 외계인 만들기</p>
+        <h2>나의 외계인을 정해주세요</h2>
+      </div>
+      <button class="btn ghost sm" id="setupLogout">로그아웃</button>
+    </header>
+
+    <div class="setup-grid">
+      <div class="card draw-card">
+        <div class="card-title">
+          <h3>외계인 그리기</h3>
+          <span class="muted">기본 모습을 고른 뒤 자유롭게 그려도 돼요</span>
+        </div>
+        <div class="presets" id="presets"></div>
+
+        <div class="canvas-box">
+          <canvas id="drawCanvas" width="360" height="360"></canvas>
+          <div class="canvas-hint" id="canvasHint">여기에 그려보세요 ✏️</div>
+        </div>
+
+        <div class="toolbar">
+          <div class="tool-group" id="toolBtns">
+            <button class="tool active" data-tool="pen" title="펜">✏️</button>
+            <button class="tool" data-tool="fill" title="채우기">🪣</button>
+            <button class="tool" data-tool="eraser" title="지우개">🧽</button>
+          </div>
+          <div class="tool-group">
+            <input type="range" id="brushSize" min="2" max="40" value="10" title="굵기" />
+            <span class="size-dot" id="sizeDot"></span>
+          </div>
+          <div class="tool-group">
+            <button class="tool" id="undoBtn" title="되돌리기">↶</button>
+            <button class="tool" id="clearBtn" title="모두 지우기">🗑️</button>
+          </div>
+        </div>
+        <div class="palette" id="palette"></div>
+      </div>
+
+      <div class="card info-card">
+        <div class="card-title"><h3>이름</h3></div>
+        <label class="field">
+          <input id="alienName" type="text" maxlength="12" placeholder="외계인 이름 (최대 12자)" />
+        </label>
+
+        <div class="card-title" style="margin-top:18px"><h3>살 장소</h3><span class="muted">외계인이 살아갈 행성</span></div>
+        <div class="planet-grid" id="planetGrid"></div>
+
+        <div class="checklist" id="checklist">
+          <div data-check="draw"><i></i>외계인 모습</div>
+          <div data-check="name"><i></i>이름</div>
+          <div data-check="planet"><i></i>살 장소</div>
+        </div>
+        <button class="btn primary block lg" id="startBtn" disabled>시작하기 🚀</button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 게임 ================= -->
+<section id="screen-game" class="screen">
+  <main class="scene" id="scene">
+    <canvas id="sceneStars"></canvas>
+    <div class="sky-body" id="skyBody"></div>
+    <div class="haze" id="haze"></div>
+    <div class="planet-surface" id="planetSurface"></div>
+
+    <div class="alien" id="alien">
+      <div class="bubble" id="bubble"></div>
+      <div class="zzz" id="zzz"><span>z</span><span>z</span><span>Z</span></div>
+      <div class="alien-body" id="alienBody"><img id="alienImg" alt="외계인" draggable="false" /></div>
+      <div class="alien-shadow"></div>
+    </div>
+    <div id="fx"></div>
+
+    <div class="hud-top">
+      <div class="hud-id glass">
+        <div class="lv-ring" id="hudLvRing"><span id="hudLv">1</span></div>
+        <div>
+          <div class="hud-name" id="hudName">-</div>
+          <div class="hud-sub" id="hudSub">-</div>
+        </div>
+      </div>
+      <div class="hud-stats glass" id="hudStats"></div>
+      <div class="hud-coin glass"><span class="coin-ic">✦</span><b id="hudCoins">0</b><small>스타코인</small></div>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="actions glass">
+        <button class="act" id="actPlay"><span>🌀</span>놀아주기</button>
+        <button class="act" id="actSleep"><span>🌙</span>재우기</button>
+        <button class="act" id="actExplore"><span>🔭</span>탐사<em id="exploreCd"></em></button>
+      </div>
+      <div class="quickbar glass">
+        <div class="qb-title">보유 아이템 <small>클릭해서 사용</small></div>
+        <div class="qb-items" id="quickItems"></div>
+      </div>
+    </div>
+  </main>
+
+  <aside class="sidebar">
+    <div class="side-head">
+      <div class="user-chip"><span class="avatar" id="userAvatar">A</span><span id="userIdLabel">-</span></div>
+      <div class="save-state" id="saveState">저장됨</div>
+      <button class="btn ghost sm" id="logoutBtn">로그아웃</button>
+    </div>
+    <nav class="side-tabs" id="sideTabs">
+      <button class="stab active" data-tab="info"><i>👽</i>정보</button>
+      <button class="stab" data-tab="shop"><i>🛒</i>상점</button>
+      <button class="stab" data-tab="codex"><i>📖</i>도감</button>
+      <button class="stab" data-tab="growth"><i>📈</i>성장</button>
+      <button class="stab" data-tab="help"><i>❔</i>도움말</button>
+    </nav>
+    <div class="side-body">
+      <div class="panel active" id="panel-info"></div>
+      <div class="panel" id="panel-shop"></div>
+      <div class="panel" id="panel-codex"></div>
+      <div class="panel" id="panel-growth"></div>
+      <div class="panel" id="panel-help"></div>
+    </div>
+  </aside>
+</section>
+
+<div class="modal" id="modal"><div class="modal-card" id="modalCard"></div></div>
+<div class="toasts" id="toasts"></div>
+<div class="loading" id="loading"><div class="spinner"></div><p id="loadingText">불러오는 중…</p></div>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

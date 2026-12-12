@@ -1,0 +1,1205 @@
+/* =========================================================
+   외계인 키우기 - main
+   ========================================================= */
+const DB_URL = 'https://dhlrpdls-default-rtdb.asia-southeast1.firebasedatabase.app';
+const MAX_LV = 20;
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const rand = (a, b) => a + Math.random() * (b - a);
+const pick = arr => arr[Math.floor(Math.random() * arr.length)];
+const fmt = n => Math.floor(n).toLocaleString('ko-KR');
+
+/* ---------------- Firebase Realtime DB (REST) ---------------- */
+const db = {
+  url: p => `${DB_URL}/${p.split('/').map(encodeURIComponent).join('/')}.json`,
+  async get(p) {
+    const r = await fetch(this.url(p));
+    if (!r.ok) throw new Error(`DB 읽기 실패 (${r.status})`);
+    return r.json();
+  },
+  async put(p, data, keepalive = false) {
+    const r = await fetch(this.url(p), { method: 'PUT', body: JSON.stringify(data), keepalive, headers: { 'Content-Type': 'application/json' } });
+    if (!r.ok) throw new Error(`DB 저장 실패 (${r.status})`);
+    return r.json();
+  },
+};
+
+/* ---------------- SHA-256 (비밀번호 해시) ---------------- */
+const sha256 = (() => {
+  const K = [], H0 = [];
+  const frac = x => ((x - Math.floor(x)) * 0x100000000) | 0;
+  for (let n = 2, c = 0; c < 64; n++) {
+    let prime = true;
+    for (let d = 2; d * d <= n; d++) if (n % d === 0) { prime = false; break; }
+    if (prime) { if (c < 8) H0[c] = frac(Math.pow(n, 1 / 2)); K[c] = frac(Math.pow(n, 1 / 3)); c++; }
+  }
+  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+  return str => {
+    const bytes = new TextEncoder().encode(str);
+    const len = bytes.length, total = Math.ceil((len + 9) / 64) * 64;
+    const m = new Uint8Array(total); m.set(bytes); m[len] = 0x80;
+    const dv = new DataView(m.buffer);
+    dv.setUint32(total - 4, (len * 8) >>> 0);
+    dv.setUint32(total - 8, Math.floor((len * 8) / 0x100000000));
+    const h = H0.slice(), w = new Int32Array(64);
+    for (let i = 0; i < total; i += 64) {
+      for (let t = 0; t < 16; t++) w[t] = dv.getInt32(i + t * 4);
+      for (let t = 16; t < 64; t++) {
+        const a = w[t - 15], b = w[t - 2];
+        const s0 = rotr(a, 7) ^ rotr(a, 18) ^ (a >>> 3);
+        const s1 = rotr(b, 17) ^ rotr(b, 19) ^ (b >>> 10);
+        w[t] = (w[t - 16] + s0 + w[t - 7] + s1) | 0;
+      }
+      let [A, B, C, D, E, F, G, Hh] = h;
+      for (let t = 0; t < 64; t++) {
+        const t1 = (Hh + (rotr(E, 6) ^ rotr(E, 11) ^ rotr(E, 25)) + ((E & F) ^ (~E & G)) + K[t] + w[t]) | 0;
+        const t2 = ((rotr(A, 2) ^ rotr(A, 13) ^ rotr(A, 22)) + ((A & B) ^ (A & C) ^ (B & C))) | 0;
+        Hh = G; G = F; F = E; E = (D + t1) | 0; D = C; C = B; B = A; A = (t1 + t2) | 0;
+      }
+      h[0] = (h[0] + A) | 0; h[1] = (h[1] + B) | 0; h[2] = (h[2] + C) | 0; h[3] = (h[3] + D) | 0;
+      h[4] = (h[4] + E) | 0; h[5] = (h[5] + F) | 0; h[6] = (h[6] + G) | 0; h[7] = (h[7] + Hh) | 0;
+    }
+    return h.map(x => (x >>> 0).toString(16).padStart(8, '0')).join('');
+  };
+})();
+
+/* ---------------- 공통 UI ---------------- */
+function showScreen(id) {
+  $$('.screen').forEach(s => s.classList.toggle('active', s.id === id));
+}
+function toast(msg, type = '') {
+  const el = document.createElement('div');
+  el.className = `toast ${type}`;
+  el.textContent = msg;
+  $('#toasts').appendChild(el);
+  setTimeout(() => { el.classList.add('out'); setTimeout(() => el.remove(), 300); }, 2400);
+}
+function loading(on, text = '불러오는 중…') {
+  $('#loadingText').textContent = text;
+  $('#loading').classList.toggle('show', on);
+}
+function openModal(html) {
+  $('#modalCard').innerHTML = html;
+  $('#modal').classList.add('show');
+  const btn = $('#modalCard [data-close]');
+  if (btn) btn.onclick = closeModal;
+}
+function closeModal() { $('#modal').classList.remove('show'); }
+$('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+
+/* ---------------- 배경 별 ---------------- */
+function starfield(canvas, { density = 0.00018, shooting = true } = {}) {
+  const ctx = canvas.getContext('2d');
+  let stars = [], W = 0, H = 0, shoot = null;
+  const resize = () => {
+    const dpr = Math.min(devicePixelRatio || 1, 2);
+    W = canvas.clientWidth; H = canvas.clientHeight;
+    canvas.width = W * dpr; canvas.height = H * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const n = Math.floor(W * H * density) + 60;
+    stars = Array.from({ length: n }, () => ({
+      x: Math.random() * W, y: Math.random() * H, r: Math.random() < .92 ? rand(.3, 1.1) : rand(1.2, 1.9),
+      a: rand(.3, 1), s: rand(.4, 2), p: Math.random() * 6.28,
+      c: pick(['255,255,255', '255,255,255', '200,210,255', '255,230,200', '180,240,255']),
+    }));
+  };
+  const draw = t => {
+    ctx.clearRect(0, 0, W, H);
+    for (const s of stars) {
+      const a = s.a * (0.55 + 0.45 * Math.sin(t / 1000 * s.s + s.p));
+      ctx.fillStyle = `rgba(${s.c},${a})`;
+      ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, 6.28); ctx.fill();
+    }
+    if (shooting) {
+      if (!shoot && Math.random() < 0.003) shoot = { x: rand(0, W), y: rand(0, H * .4), vx: rand(6, 10), vy: rand(2, 4), life: 1 };
+      if (shoot) {
+        const g = ctx.createLinearGradient(shoot.x, shoot.y, shoot.x - shoot.vx * 12, shoot.y - shoot.vy * 12);
+        g.addColorStop(0, `rgba(255,255,255,${shoot.life})`); g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.strokeStyle = g; ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.moveTo(shoot.x, shoot.y); ctx.lineTo(shoot.x - shoot.vx * 12, shoot.y - shoot.vy * 12); ctx.stroke();
+        shoot.x += shoot.vx; shoot.y += shoot.vy; shoot.life -= 0.015;
+        if (shoot.life <= 0 || shoot.x > W + 100) shoot = null;
+      }
+    }
+    requestAnimationFrame(draw);
+  };
+  resize();
+  new ResizeObserver(resize).observe(canvas);
+  requestAnimationFrame(draw);
+}
+starfield($('#bgStars'));
+
+/* =========================================================
+   1. 로그인 / 회원가입
+   ========================================================= */
+const ID_RE = /^[A-Za-z0-9_가-힣]{3,16}$/;
+let session = { id: null };
+
+$$('[data-auth-tab]').forEach(btn => btn.addEventListener('click', () => {
+  const tab = btn.dataset.authTab;
+  $$('[data-auth-tab]').forEach(b => b.classList.toggle('active', b === btn));
+  $('.seg').classList.toggle('right', tab === 'signup');
+  $('#loginForm').classList.toggle('active', tab === 'login');
+  $('#signupForm').classList.toggle('active', tab === 'signup');
+  $('#loginMsg').textContent = ''; $('#signupMsg').textContent = '';
+}));
+
+function bindEnable(inputs, button) {
+  const check = () => { button.disabled = !inputs.every(i => i.value.trim().length > 0); };
+  inputs.forEach(i => i.addEventListener('input', check));
+  check();
+}
+bindEnable([$('#loginId'), $('#loginPw')], $('#loginBtn'));
+bindEnable([$('#signupId'), $('#signupPw')], $('#signupBtn'));
+
+$('#signupForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const id = $('#signupId').value.trim(), pw = $('#signupPw').value;
+  const msg = $('#signupMsg'); msg.className = 'form-msg';
+  if (!ID_RE.test(id)) return (msg.textContent = '아이디는 영문·숫자·한글·_ 로 3~16자여야 해요.');
+  if (pw.length < 4) return (msg.textContent = '비밀번호는 4자 이상이어야 해요.');
+  loading(true, '회원가입 중…');
+  try {
+    if (await db.get(`users/${id}/auth`)) { msg.textContent = '이미 사용 중인 아이디예요.'; return; }
+    const salt = crypto.getRandomValues ? [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join('') : String(Math.random()).slice(2);
+    await db.put(`users/${id}/auth`, { salt, hash: sha256(salt + pw), createdAt: Date.now() });
+    toast('회원가입 완료! 외계인을 만들어 볼까요? 🛸', 'good');
+    login(id, null);
+  } catch (err) { msg.textContent = err.message; }
+  finally { loading(false); }
+});
+
+$('#loginForm').addEventListener('submit', async e => {
+  e.preventDefault();
+  const id = $('#loginId').value.trim(), pw = $('#loginPw').value;
+  const msg = $('#loginMsg'); msg.className = 'form-msg';
+  loading(true, '로그인 중…');
+  try {
+    const auth = ID_RE.test(id) ? await db.get(`users/${id}/auth`) : null;
+    if (!auth || auth.hash !== sha256(auth.salt + pw)) { msg.textContent = '아이디 또는 비밀번호가 올바르지 않아요.'; return; }
+    const game = await db.get(`users/${id}/game`);
+    login(id, game);
+  } catch (err) { msg.textContent = err.message; }
+  finally { loading(false); }
+});
+
+async function login(id, game) {
+  session.id = id;
+  localStorage.setItem('ag_session', id);
+  if (game) {
+    loading(true, '외계인을 깨우는 중…');
+    try {
+      const alien = await db.get(`users/${id}/alien`);
+      if (!alien || !alien.image) { showSetup(); return; }
+      startGame(game, alien.image);
+    } finally { loading(false); }
+  } else {
+    showSetup();
+  }
+}
+
+function logout() {
+  if (G.state) saveGame(true);
+  stopGame();
+  session.id = null;
+  localStorage.removeItem('ag_session');
+  $('#loginPw').value = ''; $('#loginPw').dispatchEvent(new Event('input'));
+  showScreen('screen-auth');
+}
+$('#setupLogout').onclick = logout;
+$('#logoutBtn').onclick = logout;
+
+/* =========================================================
+   2. 외계인 설정 (그리기 / 이름 / 행성)
+   ========================================================= */
+const setup = { drawn: false, planet: null, tool: 'pen', color: '#7CFC9A', size: 10, undo: [] };
+const cv = $('#drawCanvas'), cx = cv.getContext('2d', { willReadFrequently: true });
+
+const PALETTE = ['#7CFC9A', '#34d399', '#22d3ee', '#60a5fa', '#8b5cf6', '#c084fc', '#f472b6', '#fb7185', '#f97316', '#facc15', '#ffffff', '#cbd5e1', '#64748b', '#1f2937', '#000000'];
+function buildPalette() {
+  const p = $('#palette'); p.innerHTML = '';
+  PALETTE.forEach(c => {
+    const b = document.createElement('button');
+    b.className = 'swatch' + (c === setup.color ? ' active' : '');
+    b.style.background = c; b.title = c;
+    b.onclick = () => setColor(c);
+    p.appendChild(b);
+  });
+  const ci = document.createElement('input');
+  ci.type = 'color'; ci.className = 'color-pick'; ci.value = setup.color; ci.title = '직접 고르기';
+  ci.oninput = () => setColor(ci.value);
+  p.appendChild(ci);
+}
+function setColor(c) {
+  setup.color = c;
+  if (setup.tool === 'eraser') setTool('pen');
+  $$('.swatch').forEach(s => s.classList.toggle('active', s.title === c));
+  updateSizeDot();
+}
+function setTool(t) {
+  setup.tool = t;
+  $$('#toolBtns .tool').forEach(b => b.classList.toggle('active', b.dataset.tool === t));
+}
+function updateSizeDot() {
+  $('#sizeDot').style.setProperty('--s', setup.size + 'px');
+  $('#sizeDot').style.setProperty('--c', setup.tool === 'eraser' ? '#64748b' : setup.color);
+}
+$$('#toolBtns .tool').forEach(b => b.onclick = () => { setTool(b.dataset.tool); updateSizeDot(); });
+$('#brushSize').oninput = e => { setup.size = +e.target.value; updateSizeDot(); };
+
+function pushUndo() {
+  setup.undo.push(cx.getImageData(0, 0, cv.width, cv.height));
+  if (setup.undo.length > 25) setup.undo.shift();
+}
+$('#undoBtn').onclick = () => {
+  if (!setup.undo.length) return;
+  cx.putImageData(setup.undo.pop(), 0, 0);
+  refreshDrawn();
+};
+$('#clearBtn').onclick = () => { pushUndo(); cx.clearRect(0, 0, cv.width, cv.height); refreshDrawn(); };
+
+function refreshDrawn() {
+  const d = cx.getImageData(0, 0, cv.width, cv.height).data;
+  let any = false;
+  for (let i = 3; i < d.length; i += 16) if (d[i] > 10) { any = true; break; }
+  setup.drawn = any;
+  $('#canvasHint').classList.toggle('hide', any);
+  updateSetupState();
+}
+
+function canvasPos(e) {
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) * cv.width / r.width, y: (e.clientY - r.top) * cv.height / r.height };
+}
+let drawing = false, last = null;
+cv.addEventListener('pointerdown', e => {
+  const p = canvasPos(e);
+  pushUndo();
+  if (setup.tool === 'fill') { floodFill(Math.floor(p.x), Math.floor(p.y), setup.color); refreshDrawn(); return; }
+  drawing = true; last = p; cv.setPointerCapture(e.pointerId);
+  stroke(p, p);
+});
+cv.addEventListener('pointermove', e => {
+  if (!drawing) return;
+  const p = canvasPos(e); stroke(last, p); last = p;
+});
+const endDraw = () => { if (drawing) { drawing = false; refreshDrawn(); } };
+cv.addEventListener('pointerup', endDraw);
+cv.addEventListener('pointercancel', endDraw);
+
+function stroke(a, b) {
+  cx.save();
+  cx.globalCompositeOperation = setup.tool === 'eraser' ? 'destination-out' : 'source-over';
+  cx.strokeStyle = setup.color; cx.lineWidth = setup.size; cx.lineCap = 'round'; cx.lineJoin = 'round';
+  cx.beginPath(); cx.moveTo(a.x, a.y); cx.lineTo(b.x + 0.01, b.y); cx.stroke();
+  cx.restore();
+}
+
+function floodFill(x, y, hex) {
+  const W = cv.width, H = cv.height;
+  const img = cx.getImageData(0, 0, W, H), d = img.data;
+  const idx = (x, y) => (y * W + x) * 4;
+  const i0 = idx(x, y);
+  const t = [d[i0], d[i0 + 1], d[i0 + 2], d[i0 + 3]];
+  const n = parseInt(hex.slice(1), 16);
+  const f = [(n >> 16) & 255, (n >> 8) & 255, n & 255, 255];
+  if (t.every((v, k) => Math.abs(v - f[k]) < 4)) return;
+  const match = i => Math.abs(d[i] - t[0]) < 40 && Math.abs(d[i + 1] - t[1]) < 40 && Math.abs(d[i + 2] - t[2]) < 40 && Math.abs(d[i + 3] - t[3]) < 60;
+  const stack = [[x, y]];
+  const seen = new Uint8Array(W * H);
+  while (stack.length) {
+    const [px, py] = stack.pop();
+    if (px < 0 || py < 0 || px >= W || py >= H) continue;
+    const k = py * W + px;
+    if (seen[k]) continue; seen[k] = 1;
+    const i = k * 4;
+    if (!match(i)) continue;
+    d[i] = f[0]; d[i + 1] = f[1]; d[i + 2] = f[2]; d[i + 3] = 255;
+    stack.push([px + 1, py], [px - 1, py], [px, py + 1], [px, py - 1]);
+  }
+  cx.putImageData(img, 0, 0);
+}
+
+/* 기본 외계인 프리셋 */
+const PRESETS = [
+  { name: '뽀글이', draw: c => {
+      c.fillStyle = '#7CFC9A'; c.strokeStyle = '#1e5b33'; c.lineWidth = 6;
+      line(c, 140, 120, 110, 55); line(c, 220, 120, 250, 55);
+      dot(c, 110, 55, 14, '#f472b6'); dot(c, 250, 55, 14, '#f472b6');
+      c.beginPath(); c.ellipse(180, 200, 110, 115, 0, 0, 6.28); c.fill(); c.stroke();
+      c.beginPath(); c.ellipse(130, 312, 28, 18, 0, 0, 6.28); c.ellipse(230, 312, 28, 18, 0, 0, 6.28); c.fill(); c.stroke();
+      [[130, 180], [180, 160], [230, 180]].forEach(([x, y]) => { dot(c, x, y, 22, '#fff'); dot(c, x + 4, y + 3, 11, '#111'); dot(c, x + 8, y - 3, 4, '#fff'); });
+      c.strokeStyle = '#1e5b33'; c.lineWidth = 6; c.beginPath(); c.arc(180, 235, 30, 0.2, Math.PI - 0.2); c.stroke();
+      dot(c, 110, 230, 12, 'rgba(244,114,182,.6)'); dot(c, 250, 230, 12, 'rgba(244,114,182,.6)');
+    } },
+  { name: '문어별', draw: c => {
+      c.fillStyle = '#c084fc'; c.strokeStyle = '#4c1d95'; c.lineWidth = 6;
+      for (let k = 0; k < 5; k++) {
+        const x = 95 + k * 42;
+        c.beginPath(); c.moveTo(x - 14, 220); c.bezierCurveTo(x - 30, 280, x + 20, 290, x, 335); c.bezierCurveTo(x + 30, 300, x + 22, 260, x + 16, 220); c.closePath(); c.fill(); c.stroke();
+      }
+      c.beginPath(); c.arc(180, 170, 110, Math.PI, 0); c.lineTo(290, 230); c.quadraticCurveTo(180, 260, 70, 230); c.closePath(); c.fill(); c.stroke();
+      [[140, 170], [220, 170]].forEach(([x, y]) => { dot(c, x, y, 30, '#fff'); dot(c, x + 6, y + 6, 16, '#1e1b4b'); dot(c, x + 12, y - 2, 6, '#fff'); });
+      c.lineWidth = 5; c.beginPath(); c.arc(180, 215, 14, 0, Math.PI); c.stroke();
+      dot(c, 135, 95, 8, '#e9d5ff'); dot(c, 230, 80, 6, '#e9d5ff');
+    } },
+  { name: '큐브봇', draw: c => {
+      c.strokeStyle = '#0e4f5c'; c.lineWidth = 6;
+      line(c, 180, 80, 180, 40); dot(c, 180, 36, 14, '#facc15');
+      c.fillStyle = '#67e8f9'; rr(c, 80, 80, 200, 190, 40); c.fill(); c.stroke();
+      c.fillStyle = '#0b2530'; rr(c, 105, 115, 150, 90, 26); c.fill();
+      dot(c, 180, 160, 30, '#22d3ee'); dot(c, 180, 160, 14, '#ecfeff');
+      c.fillStyle = '#67e8f9'; rr(c, 110, 270, 40, 55, 14); c.fill(); c.stroke(); rr(c, 210, 270, 40, 55, 14); c.fill(); c.stroke();
+      c.lineWidth = 5; line(c, 145, 238, 215, 238);
+      dot(c, 60, 180, 20, '#67e8f9'); dot(c, 300, 180, 20, '#67e8f9');
+    } },
+  { name: '유령별', draw: c => {
+      c.fillStyle = '#fbcfe8'; c.strokeStyle = '#9d174d'; c.lineWidth = 6;
+      c.beginPath(); c.moveTo(70, 320); c.lineTo(70, 170); c.arc(180, 170, 110, Math.PI, 0); c.lineTo(290, 320);
+      for (let k = 0; k < 4; k++) { const x = 290 - k * 55; c.quadraticCurveTo(x - 14, 290, x - 27, 320); c.quadraticCurveTo(x - 41, 350, x - 55, 320); }
+      c.closePath(); c.fill(); c.stroke();
+      c.fillStyle = '#1f2937'; c.beginPath(); c.ellipse(140, 175, 14, 22, 0, 0, 6.28); c.ellipse(220, 175, 14, 22, 0, 0, 6.28); c.fill();
+      dot(c, 144, 166, 5, '#fff'); dot(c, 224, 166, 5, '#fff');
+      dot(c, 115, 215, 14, 'rgba(244,63,94,.45)'); dot(c, 245, 215, 14, 'rgba(244,63,94,.45)');
+      c.lineWidth = 5; c.beginPath(); c.moveTo(165, 215); c.quadraticCurveTo(172, 226, 180, 215); c.quadraticCurveTo(188, 226, 195, 215); c.stroke();
+      c.fillStyle = '#facc15'; star(c, 180, 50, 22);
+    } },
+];
+function dot(c, x, y, r, col) { c.save(); c.fillStyle = col; c.beginPath(); c.arc(x, y, r, 0, 6.28); c.fill(); c.restore(); }
+function line(c, a, b, x, y) { c.beginPath(); c.moveTo(a, b); c.lineTo(x, y); c.stroke(); }
+function rr(c, x, y, w, h, r) { c.beginPath(); c.roundRect ? c.roundRect(x, y, w, h, r) : c.rect(x, y, w, h); }
+function star(c, x, y, r) { c.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr2 = i % 2 ? r * .45 : r; c.lineTo(x + Math.cos(a) * rr2, y + Math.sin(a) * rr2); } c.closePath(); c.fill(); }
+
+function buildPresets() {
+  const box = $('#presets'); box.innerHTML = '';
+  PRESETS.forEach(p => {
+    const b = document.createElement('button'); b.className = 'preset';
+    const mini = document.createElement('canvas'); mini.width = mini.height = 360;
+    p.draw(mini.getContext('2d'));
+    b.appendChild(mini); b.appendChild(document.createTextNode(p.name));
+    b.onclick = () => { pushUndo(); cx.clearRect(0, 0, cv.width, cv.height); p.draw(cx); refreshDrawn(); };
+    box.appendChild(b);
+  });
+}
+
+function planetBallStyle(p) {
+  if (p.texture) return `background:url(${p.texture}) center/121% #222;--glow:${p.glow}`;
+  const bg = p.bands
+    ? `repeating-linear-gradient(170deg, ${p.bands.map((c, i) => `${c} ${i * 6}px ${(i + 1) * 6}px`).join(',')})`
+    : `radial-gradient(circle at 35% 30%, ${p.c1}, ${p.c2})`;
+  return `background:${bg};--glow:${p.glow}`;
+}
+function buildPlanets() {
+  const g = $('#planetGrid'); g.innerHTML = '';
+  Object.entries(PLANETS).forEach(([key, p]) => {
+    const b = document.createElement('button'); b.className = 'planet-opt'; b.dataset.planet = key;
+    b.innerHTML = `<div class="planet-ball ${p.ring ? 'ring' : ''}" style="${planetBallStyle(p)}"></div><b>${p.name}</b><small>${p.short}</small>`;
+    b.onclick = () => {
+      setup.planet = key;
+      $$('.planet-opt').forEach(o => o.classList.toggle('active', o === b));
+      let d = $('#planetDesc');
+      if (!d) { d = document.createElement('div'); d.id = 'planetDesc'; d.className = 'planet-desc'; g.after(d); }
+      d.innerHTML = `<b>${p.name}</b> · 중력 ${p.gravity} · ${p.temp}<br>${p.desc}`;
+      updateSetupState();
+    };
+    g.appendChild(b);
+  });
+}
+$('#alienName').addEventListener('input', updateSetupState);
+
+function updateSetupState() {
+  const checks = { draw: setup.drawn, name: $('#alienName').value.trim().length > 0, planet: !!setup.planet };
+  Object.entries(checks).forEach(([k, v]) => $(`[data-check="${k}"]`).classList.toggle('ok', v));
+  $('#startBtn').disabled = !Object.values(checks).every(Boolean);
+}
+
+/* 그림을 외계인 이미지로 잘라내기 (투명 여백 제거, 발이 아래로 오도록) */
+function exportAlien() {
+  const W = cv.width, H = cv.height, d = cx.getImageData(0, 0, W, H).data;
+  let x0 = W, y0 = H, x1 = 0, y1 = 0;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (d[(y * W + x) * 4 + 3] > 8) {
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  const w = x1 - x0 + 1, h = y1 - y0 + 1, s = Math.max(w, h) + 8;
+  const out = document.createElement('canvas'); out.width = out.height = Math.min(s, 360);
+  const k = out.width / s;
+  const oc = out.getContext('2d');
+  oc.drawImage(cv, x0, y0, w, h, (out.width - w * k) / 2, out.height - h * k - 2, w * k, h * k);
+  return out.toDataURL('image/png');
+}
+
+function showSetup() {
+  setup.drawn = false; setup.planet = null; setup.undo = [];
+  cx.clearRect(0, 0, cv.width, cv.height);
+  $('#alienName').value = '';
+  buildPalette(); buildPresets(); buildPlanets(); setTool('pen'); updateSizeDot(); refreshDrawn();
+  $('#planetDesc')?.remove();
+  showScreen('screen-setup');
+}
+
+$('#startBtn').onclick = async () => {
+  const name = $('#alienName').value.trim();
+  const image = exportAlien();
+  const state = newGame(name, setup.planet);
+  loading(true, '외계인을 행성으로 보내는 중…');
+  try {
+    await db.put(`users/${session.id}/alien`, { image, createdAt: Date.now() });
+    await db.put(`users/${session.id}/game`, state);
+    startGame(state, image, true);
+  } catch (err) { toast(err.message, 'bad'); }
+  finally { loading(false); }
+};
+
+/* =========================================================
+   3. 게임
+   ========================================================= */
+function newGame(name, planet) {
+  const now = Date.now();
+  return {
+    name, planet, level: 1, xp: 0, coins: 150,
+    stats: { full: 80, happy: 80, energy: 90, clean: 90 },
+    inventory: { nebula_jelly: 3, stardust_candy: 2, ion_shower: 1 },
+    codex: { nebula_jelly: now, stardust_candy: now, ion_shower: now },
+    found: {},
+    born: now, lastSaved: now, sleeping: false, exploreReadyAt: 0,
+    counts: { fed: 0, pets: 0, plays: 0, explores: 0 },
+  };
+}
+
+const G = { state: null, image: null, dirty: false, timers: [], raf: 0, alien: null, shopCat: 'all' };
+
+/* --- 레벨 관련 공식 --- */
+const xpNeed = lv => 40 + lv * 25;
+const sizePx = lv => 60 + (lv - 1) * 7;
+const sizeCm = lv => 15 + (lv - 1) * 9;
+const weightKg = lv => +(1.2 * Math.pow(sizeCm(lv) / 15, 2.3)).toFixed(1);
+const appetite = lv => 1 + (lv - 1) * 0.1;              // 레벨이 높을수록 많이 먹음
+const mealGram = lv => Math.round(120 * appetite(lv) * (sizeCm(lv) / 15) ** 0.6);
+const stageOf = lv => [...STAGES].reverse().find(s => lv >= s.lv);
+const activity = lv => Math.round((lv / MAX_LV) * 100);
+
+function migrate(s) {
+  s.stats = Object.assign({ full: 80, happy: 80, energy: 90, clean: 90 }, s.stats);
+  s.inventory = s.inventory || {}; s.codex = s.codex || {}; s.found = s.found || {};
+  s.counts = Object.assign({ fed: 0, pets: 0, plays: 0, explores: 0 }, s.counts);
+  return s;
+}
+
+function startGame(state, image, isNew = false) {
+  stopGame();
+  G.state = migrate(state); G.image = image;
+  // 오프라인 동안 시간 경과 반영 (최대 8시간, 절반 속도)
+  const away = clamp((Date.now() - (state.lastSaved || Date.now())) / 1000, 0, 8 * 3600);
+  if (away > 60) { decay(away * 0.5); if (!isNew) setTimeout(() => toast(`${Math.round(away / 60)}분 동안 ${state.name}이(가) 기다렸어요`), 600); }
+
+  $('#userIdLabel').textContent = session.id;
+  $('#userAvatar').textContent = session.id[0].toUpperCase();
+  $('#alienImg').src = image;
+  showScreen('screen-game');
+  buildHudStats();
+  requestAnimationFrame(() => {
+    buildScene();
+    initAlien();
+    renderAll();
+    if (isNew) setTimeout(() => say(`뀨? (${state.name}이(가) ${PLANETS[state.planet].name}에 도착했어요!)`, 3500), 800);
+  });
+
+  G.timers.push(setInterval(tick, 1000));
+  G.timers.push(setInterval(() => saveGame(), 15000));
+}
+function stopGame() {
+  G.timers.forEach(clearInterval); G.timers = [];
+  cancelAnimationFrame(G.raf);
+  G.state = null;
+}
+
+/* --- 저장 --- */
+async function saveGame(keepalive = false) {
+  if (!G.state || !session.id) return;
+  G.state.lastSaved = Date.now();
+  const el = $('#saveState');
+  el.className = 'save-state saving'; el.textContent = '저장 중…';
+  try {
+    await db.put(`users/${session.id}/game`, G.state, keepalive);
+    G.dirty = false;
+    el.className = 'save-state'; el.textContent = '저장됨';
+  } catch (e) {
+    el.className = 'save-state err'; el.textContent = '저장 실패';
+  }
+}
+window.addEventListener('beforeunload', () => { if (G.state) saveGame(true); });
+document.addEventListener('visibilitychange', () => { if (document.hidden && G.state) saveGame(true); });
+
+/* --- 장면(행성 + 우주) --- */
+let sceneStarsInit = false;
+function buildScene() {
+  const p = PLANETS[G.state.planet];
+  if (!sceneStarsInit) { starfield($('#sceneStars'), { density: 0.00035 }); sceneStarsInit = true; }
+
+  const surf = $('#planetSurface');
+  surf.innerHTML = '';
+  surf.style.background = p.texture
+    ? `radial-gradient(circle at 50% 0%, rgba(255,255,255,.10), transparent 25%), url(${p.texture}) no-repeat #1a1a1d`
+    : p.bands
+    ? `radial-gradient(circle at 50% 0%, rgba(255,255,255,.18), transparent 40%), repeating-linear-gradient(176deg, ${p.bands.map((c, i) => `${c} ${i * 40}px ${(i + 1) * 40}px`).join(',')})`
+    : `radial-gradient(circle at 50% 0%, ${p.c1} 0%, ${p.c2} 22%, #0a0a12 48%)`;
+  surf.style.boxShadow = `0 0 120px 30px ${p.glow}, inset 0 30px 60px rgba(255,255,255,.12), inset 0 -200px 200px rgba(0,0,0,.6)`;
+  if (p.rocky && !p.texture) {
+    for (let i = 0; i < 26; i++) {
+      const c = document.createElement('div'); c.className = 'crater';
+      const s = rand(20, 120);
+      Object.assign(c.style, { width: s + 'px', height: s * 0.38 + 'px', left: rand(30, 70) + '%', top: rand(0.3, 7) + '%' });
+      surf.appendChild(c);
+    }
+  }
+  $('#haze').style.background = p.haze ? `linear-gradient(to bottom, transparent 30%, ${p.haze})` : 'none';
+
+  const sky = $('#skyBody');
+  sky.className = 'sky-body'; sky.removeAttribute('style'); sky.innerHTML = '';
+  const sc = $('#scene');
+  const W = sc.clientWidth, H = sc.clientHeight;
+  const s = p.sky;
+  if (s.type === 'ring') {
+    Object.assign(sky.style, { left: '-10%', top: '8%', width: '120%', height: '26%', borderRadius: '50%',
+      border: '10px solid rgba(240,220,160,.25)', borderTopColor: 'rgba(240,220,160,.05)', transform: 'rotate(-8deg)',
+      boxShadow: '0 0 40px rgba(240,220,160,.15), inset 0 0 30px rgba(240,220,160,.15)' });
+  } else {
+    const size = Math.min(W, H) * s.size;
+    let bg, shadow;
+    if (s.type === 'earth') {
+      bg = 'radial-gradient(circle at 35% 35%, #9fd3ff 0%, #2d6fd6 40%, #0b2a6b 75%), #2d6fd6';
+      sky.innerHTML = `<div style="position:absolute;inset:0;border-radius:50%;background:radial-gradient(ellipse 30% 20% at 40% 40%,#4caf50 60%,transparent 62%),radial-gradient(ellipse 22% 30% at 65% 62%,#5fbf5f 60%,transparent 62%),radial-gradient(circle at 70% 70%,transparent 45%,rgba(0,0,0,.55) 72%)"></div>`;
+      shadow = '0 0 40px rgba(110,170,255,.6)';
+    } else if (s.type === 'sun') {
+      bg = 'radial-gradient(circle, #fff8d6 0%, #ffd166 35%, #ff9f1c 70%)';
+      shadow = s.far ? '0 0 20px 6px rgba(255,230,160,.8)' : `0 0 ${size * .6}px ${size * .25}px rgba(255,170,60,${s.dim ? .35 : .55})`;
+    } else {
+      bg = `radial-gradient(circle at 35% 30%, ${s.color}, #2b2520 85%)`;
+      shadow = 'none';
+    }
+    Object.assign(sky.style, { width: size + 'px', height: size + 'px', left: (W * s.x - size / 2) + 'px', top: (H * s.y) + 'px', background: bg, boxShadow: shadow, opacity: s.dim ? .7 : 1 });
+  }
+  layoutSurface();
+}
+function layoutSurface() {
+  const sc = $('#scene'), W = sc.clientWidth, H = sc.clientHeight;
+  const R = Math.max(W * 1.4, 900);
+  G.geo = { W, H, R, cx: W / 2, top: H * 0.68 };
+  const surf = $('#planetSurface');
+  Object.assign(surf.style, { width: R * 2 + 'px', height: R * 2 + 'px', left: (W / 2 - R) + 'px', top: G.geo.top + 'px' });
+  const p = G.state && PLANETS[G.state.planet];
+  if (p && p.texture) {
+    // 사진 속 원반이 표면 원과 정확히 겹치도록 크기/위치 계산
+    const k = (2 * R) / p.disc.d;
+    surf.style.backgroundSize = `100% 100%, ${p.disc.w * k}px ${p.disc.h * k}px`;
+    surf.style.backgroundPosition = `0 0, ${R - p.disc.cx * k}px ${R - p.disc.cy * k}px`;
+  } else {
+    surf.style.backgroundSize = ''; surf.style.backgroundPosition = '';
+  }
+}
+function groundY(x) {
+  const { R, cx, top } = G.geo;
+  const dx = x - cx;
+  return top + (R - Math.sqrt(Math.max(R * R - dx * dx, 0)));
+}
+new ResizeObserver(() => { if (G.state) { layoutSurface(); buildScene(); } }).observe($('#scene'));
+
+/* --- 외계인 움직임 --- */
+function initAlien() {
+  const a = { x: G.geo.W / 2, target: null, idleUntil: performance.now() + 1500, jump: 0, jumpV: 0, flip: false, busy: false };
+  G.alien = a;
+  applyAlienLevel();
+  let lastT = performance.now();
+  const loop = t => {
+    const dt = Math.min((t - lastT) / 1000, 0.05); lastT = t;
+    if (G.state) updateAlien(t, dt);
+    G.raf = requestAnimationFrame(loop);
+  };
+  G.raf = requestAnimationFrame(loop);
+}
+function applyAlienLevel() {
+  const lv = G.state.level, el = $('#alien');
+  el.style.width = sizePx(lv) + 'px';
+  el.style.setProperty('--breath', (3.4 - lv * 0.08) + 's');
+  el.classList.toggle('legend', lv >= MAX_LV);
+  el.classList.toggle('sleeping', !!G.state.sleeping);
+}
+function updateAlien(t, dt) {
+  const a = G.alien, s = G.state, lv = s.level, el = $('#alien');
+  const w = sizePx(lv), { W } = G.geo;
+  if (!s.sleeping && !a.busy) {
+    if (a.target == null && t > a.idleUntil) {
+      // 레벨이 높을수록 더 멀리, 더 자주 움직임
+      const range = W * (0.06 + lv * 0.022);
+      a.target = clamp(a.x + rand(-range, range), w * 0.6 + 20, W - w * 0.6 - 20);
+      if (lv >= 6 && Math.random() < (lv - 5) * 0.035) doJump(lv);
+      if (lv >= 12 && Math.random() < 0.12) flash('spin', 800);
+    }
+    if (a.target != null) {
+      const speed = 10 + lv * 7;
+      const dir = Math.sign(a.target - a.x);
+      a.flip = dir < 0;
+      a.x += dir * speed * dt;
+      if ((dir > 0 && a.x >= a.target) || (dir < 0 && a.x <= a.target) || dir === 0) {
+        a.target = null;
+        const min = Math.max(0.4, 7 - lv * 0.34), max = min + Math.max(0.8, 5 - lv * 0.2);
+        a.idleUntil = t + rand(min, max) * 1000;
+      }
+    }
+  }
+  // 점프 물리
+  if (a.jump > 0 || a.jumpV > 0) {
+    a.jumpV -= 900 * dt; a.jump += a.jumpV * dt;
+    if (a.jump <= 0) { a.jump = 0; a.jumpV = 0; }
+  }
+  a.x = clamp(a.x, w / 2, W - w / 2);
+  const h = el.offsetHeight || w;
+  const y = groundY(a.x) - h + 10 - a.jump;
+  el.style.transform = `translate(${a.x - w / 2}px, ${y}px)`;
+  el.classList.toggle('flip', a.flip);
+  el.classList.toggle('walking', a.target != null && a.jump === 0 && !s.sleeping);
+}
+function doJump(lv) { G.alien.jumpV = 260 + lv * 12; G.alien.jump = 0.01; }
+function flash(cls, ms) {
+  const el = $('#alien'); el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls);
+  setTimeout(() => el.classList.remove(cls), ms);
+}
+
+/* --- 말풍선 / 이펙트 --- */
+let bubbleTimer;
+function say(text, ms = 2600) {
+  const b = $('#bubble');
+  b.textContent = text;
+  b.classList.toggle('wrap', text.length > 18);
+  b.classList.add('show');
+  clearTimeout(bubbleTimer);
+  bubbleTimer = setTimeout(() => b.classList.remove('show'), ms);
+}
+function alienCenter() {
+  const r = $('#alien').getBoundingClientRect(), sr = $('#scene').getBoundingClientRect();
+  return { x: r.left - sr.left + r.width / 2, y: r.top - sr.top + r.height * 0.3 };
+}
+function popFx(emoji, n = 4) {
+  const c = alienCenter();
+  for (let i = 0; i < n; i++) {
+    const e = document.createElement('div'); e.className = 'fx-pop'; e.textContent = emoji;
+    e.style.left = c.x + rand(-30, 30) + 'px'; e.style.top = c.y + rand(-10, 20) + 'px';
+    e.style.setProperty('--dx', rand(-40, 40) + 'px'); e.style.animationDelay = i * 0.08 + 's';
+    $('#fx').appendChild(e); setTimeout(() => e.remove(), 1600);
+  }
+}
+function numFx(text, color) {
+  const c = alienCenter();
+  const e = document.createElement('div'); e.className = 'fx-num'; e.textContent = text;
+  if (color) e.style.color = color;
+  e.style.left = c.x + rand(-20, 20) + 'px'; e.style.top = c.y - 20 + 'px';
+  $('#fx').appendChild(e); setTimeout(() => e.remove(), 1500);
+}
+function flyItem(emoji, from) {
+  const sr = $('#scene').getBoundingClientRect(), c = alienCenter();
+  const e = document.createElement('div'); e.className = 'fx-fly'; e.textContent = emoji;
+  const sx = from ? from.left - sr.left : sr.width / 2, sy = from ? from.top - sr.top : sr.height - 80;
+  e.style.left = sx + 'px'; e.style.top = sy + 'px';
+  $('#fx').appendChild(e);
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    e.style.transform = `translate(${c.x - sx - 16}px, ${c.y - sy}px) scale(.6)`;
+    e.style.opacity = '0.2';
+  }));
+  setTimeout(() => e.remove(), 750);
+}
+function confetti() {
+  const cols = ['#a78bfa', '#22d3ee', '#f472b6', '#facc15', '#34d399'];
+  const c = alienCenter();
+  for (let i = 0; i < 60; i++) {
+    const e = document.createElement('div'); e.className = 'confetti';
+    e.style.background = pick(cols); e.style.left = c.x + 'px'; e.style.top = c.y + 'px';
+    const a = rand(0, 6.28), d = rand(80, 260);
+    e.style.setProperty('--dx', Math.cos(a) * d + 'px'); e.style.setProperty('--dy', Math.sin(a) * d - 80 + 'px');
+    $('#fx').appendChild(e); setTimeout(() => e.remove(), 1900);
+  }
+}
+
+/* --- 상태 변화 --- */
+function decay(sec) {
+  const s = G.state, st = s.stats, ap = appetite(s.level);
+  st.full = clamp(st.full - 0.045 * ap * sec, 0, 100);
+  st.clean = clamp(st.clean - 0.022 * sec, 0, 100);
+  const sadBoost = (st.full < 20 ? 0.04 : 0) + (st.clean < 20 ? 0.02 : 0);
+  st.happy = clamp(st.happy - (0.028 + sadBoost) * sec, 0, 100);
+  if (s.sleeping) st.energy = clamp(st.energy + 0.45 * sec, 0, 100);
+  else st.energy = clamp(st.energy - 0.02 * sec, 0, 100);
+}
+let tickN = 0;
+function tick() {
+  const s = G.state; if (!s) return;
+  tickN++;
+  decay(1);
+  if (s.sleeping && s.stats.energy >= 100) { s.sleeping = false; applyAlienLevel(); say('잘 잤다! ✨'); toast(`${s.name}이(가) 개운하게 일어났어요`, 'good'); }
+  // 기분이 좋으면 스타코인을 조금씩 만들어 냄
+  if (tickN % 8 === 0 && s.stats.happy > 40 && !s.sleeping) { s.coins += 1 + Math.floor(s.level / 5); }
+  // 가끔 혼잣말
+  if (tickN % 14 === 0 && !s.sleeping && Math.random() < 0.5) say(currentLine());
+  G.dirty = true;
+  renderHud();
+  if (activeTab === 'info') renderInfo();
+  if (activeTab === 'shop' && G.shopCoins !== s.coins) { G.shopCoins = s.coins; renderShop(); }
+  updateActionButtons();
+}
+
+function gainXp(n) {
+  const s = G.state;
+  if (s.level >= MAX_LV) { s.xp = 0; return; }
+  const bonus = s.stats.happy > 70 ? 1.2 : 1;
+  s.xp += Math.round(n * bonus);
+  while (s.level < MAX_LV && s.xp >= xpNeed(s.level)) {
+    s.xp -= xpNeed(s.level); s.level++;
+    levelUp();
+  }
+  if (s.level >= MAX_LV) s.xp = 0;
+}
+function levelUp() {
+  const s = G.state, lv = s.level, reward = lv * 15;
+  s.coins += reward;
+  applyAlienLevel();
+  confetti(); popFx('⭐', 6);
+  const st = stageOf(lv), prev = stageOf(lv - 1);
+  openModal(`
+    <div class="glow-img"><img src="${G.image}"></div>
+    <h3>레벨 업! Lv.${lv}</h3>
+    <p>${st !== prev ? `<b>${st.icon} ${st.name}</b>(으)로 성장했어요!<br>` : ''}
+      키 ${sizeCm(lv)}cm · 몸무게 ${weightKg(lv)}kg<br>
+      새 능력: <b>${LEVEL_UNLOCKS[lv]}</b><br>
+      보상 <b style="color:#fde68a">✦ ${reward}</b></p>
+    <button class="btn primary block" data-close>좋아요!</button>`);
+  saveGame();
+  renderAll();
+}
+
+function currentLine() {
+  const s = G.state, st = s.stats;
+  const moods = [];
+  if (st.full < 25) moods.push('hungry');
+  if (st.clean < 25) moods.push('dirty');
+  if (st.energy < 20) moods.push('tired');
+  if (st.happy < 25) moods.push('sad');
+  if (moods.length && Math.random() < 0.65) {
+    let line = pick(MOOD_LINES[pick(moods)]);
+    if (s.level < 5) line = pick(['뀨…', '뀨우…', '(시무룩)', '삐…']);
+    return line;
+  }
+  const pool = LINES.filter(l => s.level >= l.lv).flatMap(l => l.t);
+  return pick(pool).replaceAll('{name}', s.name).replaceAll('{planet}', PLANETS[s.planet].name);
+}
+
+/* --- 상호작용 --- */
+let lastPet = 0;
+$('#alien').addEventListener('click', () => {
+  const s = G.state; if (!s || G.alien.busy) return;
+  if (s.sleeping) { say('zZ… (쉿, 자고 있어요)'); return; }
+  flash('squish', 400);
+  say(currentLine());
+  const now = Date.now();
+  if (now - lastPet > 1200) {
+    lastPet = now;
+    s.stats.happy = clamp(s.stats.happy + 3, 0, 100);
+    s.coins += 1; s.counts.pets++;
+    gainXp(2);
+    popFx(pick(['💜', '💖', '✨', '💫']), 3);
+    numFx('+1 ✦', '#fde68a');
+    renderHud();
+  }
+});
+
+$('#actPlay').onclick = () => {
+  const s = G.state;
+  if (s.stats.energy < 12) { say(s.level < 5 ? '뀨…(지침)' : '너무 피곤해…'); return toast('에너지가 부족해요. 재워주세요!', 'bad'); }
+  s.stats.energy = clamp(s.stats.energy - 12, 0, 100);
+  s.stats.full = clamp(s.stats.full - 4, 0, 100);
+  s.stats.happy = clamp(s.stats.happy + 15, 0, 100);
+  s.counts.plays++;
+  gainXp(8);
+  doJump(Math.max(s.level, 6));
+  if (s.level >= 12) flash('spin', 800);
+  popFx(pick(['🎵', '⭐', '💫']), 5);
+  say(s.level < 5 ? '뀨! 뀨!' : pick(['신난다!', '한 번 더!', '우주 최고로 재밌어!']));
+  renderAll();
+};
+
+$('#actSleep').onclick = () => {
+  const s = G.state;
+  s.sleeping = !s.sleeping;
+  G.alien.target = null;
+  applyAlienLevel();
+  if (!s.sleeping) say(s.level < 5 ? '뀨…?' : '으음… 벌써 아침이야?');
+  renderAll();
+};
+
+$('#actExplore').onclick = () => {
+  const s = G.state;
+  if (Date.now() < s.exploreReadyAt || s.sleeping || G.alien.busy) return;
+  if (s.stats.energy < 10) return toast('탐사하기엔 너무 피곤해요', 'bad');
+  s.stats.energy = clamp(s.stats.energy - 10, 0, 100);
+  s.stats.full = clamp(s.stats.full - 5, 0, 100);
+  s.exploreReadyAt = Date.now() + 40000;
+  s.counts.explores++;
+  G.alien.busy = true;
+  say(s.level < 5 ? '뀨! (두리번)' : '탐사하러 다녀올게!', 1500);
+  setTimeout(() => $('#alien').classList.add('away'), 900);
+  setTimeout(() => {
+    $('#alien').classList.remove('away');
+    G.alien.busy = false;
+    explorationResult();
+  }, 4200);
+  updateActionButtons();
+};
+
+function explorationResult() {
+  const s = G.state, lv = s.level;
+  let item, isRelic = Math.random() < 0.55 + lv * 0.01;
+  if (isRelic) {
+    const pool = RELICS.filter(r => !r.planet || r.planet === s.planet);
+    const rareBoost = lv >= 15 ? 2 : 1;
+    const weighted = pool.flatMap(r => Array(r.rarity === 3 ? 1 * rareBoost : r.rarity === 2 ? 4 : 8).fill(r));
+    item = pick(weighted);
+  } else {
+    item = pick(ITEMS.filter(i => i.cat === 'food' && i.price <= 30 + lv * 4));
+  }
+  const isNew = !s.codex[item.id];
+  if (!s.codex[item.id]) s.codex[item.id] = Date.now();
+  s.found[item.id] = (s.found[item.id] || 0) + 1;
+  let coinTxt = '';
+  if (item.cat === 'relic') {
+    const c = Math.round(item.reward * (lv >= 10 ? 1.5 : 1));
+    s.coins += c; coinTxt = `<br>유물을 연구소에 보고해 <b style="color:#fde68a">✦ ${c}</b>을(를) 받았어요`;
+  } else {
+    s.inventory[item.id] = (s.inventory[item.id] || 0) + 1;
+    coinTxt = '<br>가방에 넣어두었어요';
+  }
+  gainXp(10);
+  popFx(item.icon, 3);
+  openModal(`
+    <div class="big">${item.icon}</div>
+    <h3>${isNew ? '새로운 발견!' : '탐사 완료'}</h3>
+    <p><b>${item.name}</b>${isNew ? ' — 도감에 등록되었어요!' : ''}<br><span style="color:#8d93bd">${item.desc}</span>${coinTxt}</p>
+    <button class="btn primary block" data-close>확인</button>`);
+  renderAll(); saveGame();
+}
+
+function useItem(id, fromEl) {
+  const s = G.state, it = ITEM_MAP[id];
+  if (!it || !s.inventory[id]) return;
+  if (s.sleeping && id !== 'sleep_crystal') return toast(`${s.name}이(가) 자는 중이에요`, 'bad');
+  if (G.alien.busy) return toast('탐사 중이에요', 'bad');
+  const e = it.eff;
+  if (it.cat === 'food' && s.stats.full >= 97) { say(s.level < 5 ? '뀨웁…(배부름)' : '배불러! 더는 못 먹어'); return; }
+  if (it.cat === 'toy' && s.stats.energy + (e.energy || 0) < 0) return toast('에너지가 부족해요', 'bad');
+  s.inventory[id]--; if (s.inventory[id] <= 0) delete s.inventory[id];
+  const ap = appetite(s.level);
+  if (e.full) s.stats.full = clamp(s.stats.full + (e.full > 0 ? e.full / ap : e.full), 0, 100);
+  ['happy', 'energy', 'clean'].forEach(k => { if (e[k]) s.stats[k] = clamp(s.stats[k] + e[k], 0, 100); });
+  if (e.xp) gainXp(e.xp);
+  if (it.cat === 'food') s.counts.fed++;
+  flyItem(it.icon, fromEl?.getBoundingClientRect());
+  setTimeout(() => {
+    flash('squish', 400);
+    const lines = { food: ['냠냠!', '우물우물… 맛있어!', '꿀꺽! 별맛이야'], toy: ['와! 재밌다!', '이거 최고야!'], care: ['개운해~', '반짝반짝!'], special: ['몸이 이상해… 좋은 쪽으로!', '힘이 솟아나!'] };
+    say(s.level < 5 ? pick(['뀨!', '뀨우~♪', '냠!']) : pick(lines[it.cat] || ['고마워!']));
+    popFx(it.cat === 'food' ? '😋' : it.cat === 'care' ? '🫧' : '💖', 3);
+    if (e.xp) numFx(`+${e.xp} XP`, '#c4b5fd');
+  }, 650);
+  renderAll();
+}
+
+function buyItem(id) {
+  const s = G.state, it = ITEM_MAP[id];
+  if (s.coins < it.price) return toast('스타코인이 부족해요', 'bad');
+  s.coins -= it.price;
+  s.inventory[id] = (s.inventory[id] || 0) + 1;
+  if (!s.codex[id]) { s.codex[id] = Date.now(); toast(`📖 도감 등록: ${it.name}`, 'good'); }
+  else toast(`${it.icon} ${it.name} 구매 완료`);
+  renderAll(); saveGame();
+}
+
+/* =========================================================
+   4. 렌더링
+   ========================================================= */
+const STAT_DEF = [
+  { k: 'full', label: '포만감', icon: '🍽️', col: 'linear-gradient(90deg,#fb923c,#fdba74)' },
+  { k: 'happy', label: '행복도', icon: '💖', col: 'linear-gradient(90deg,#ec4899,#f9a8d4)' },
+  { k: 'energy', label: '에너지', icon: '⚡', col: 'linear-gradient(90deg,#eab308,#fde047)' },
+  { k: 'clean', label: '청결도', icon: '🫧', col: 'linear-gradient(90deg,#06b6d4,#67e8f9)' },
+];
+function buildHudStats() {
+  $('#hudStats').innerHTML = STAT_DEF.map(d => `
+    <div class="stat" data-stat="${d.k}">
+      <div class="stat-h"><span>${d.icon} ${d.label}</span><b>0</b></div>
+      <div class="bar"><i style="background:${d.col}"></i></div>
+    </div>`).join('');
+}
+function renderHud() {
+  const s = G.state; if (!s) return;
+  $('#hudLv').textContent = s.level;
+  $('#hudLvRing').style.setProperty('--p', s.level >= MAX_LV ? 100 : (s.xp / xpNeed(s.level)) * 100);
+  $('#hudName').textContent = s.name;
+  $('#hudSub').textContent = `${stageOf(s.level).name} · ${PLANETS[s.planet].name}`;
+  $('#hudCoins').textContent = fmt(s.coins);
+  STAT_DEF.forEach(d => {
+    const v = s.stats[d.k], el = $(`[data-stat="${d.k}"]`);
+    if (!el) return;
+    el.querySelector('b').textContent = Math.round(v);
+    el.querySelector('i').style.width = v + '%';
+    el.classList.toggle('low', v < 25);
+  });
+}
+function updateActionButtons() {
+  const s = G.state; if (!s) return;
+  const left = Math.ceil((s.exploreReadyAt - Date.now()) / 1000);
+  const cd = $('#exploreCd');
+  cd.classList.toggle('show', left > 0 || G.alien?.busy);
+  cd.textContent = G.alien?.busy ? '탐사 중' : left > 0 ? `${left}s` : '';
+  $('#actExplore').disabled = left > 0 || s.sleeping || G.alien?.busy;
+  $('#actPlay').disabled = s.sleeping || G.alien?.busy;
+  $('#actSleep').classList.toggle('on', s.sleeping);
+  $('#actSleep').innerHTML = s.sleeping ? '<span>☀️</span>깨우기' : '<span>🌙</span>재우기';
+}
+function renderQuick() {
+  const s = G.state, box = $('#quickItems');
+  const owned = ITEMS.filter(i => s.inventory[i.id] > 0);
+  box.innerHTML = owned.length
+    ? owned.map(i => `<button class="qb-item" data-use="${i.id}" title="${i.name}">${i.icon}<b>${s.inventory[i.id]}</b></button>`).join('')
+    : '<div class="qb-empty">아이템이 없어요. 상점에서 구매하거나 탐사를 떠나보세요!</div>';
+}
+document.addEventListener('click', e => {
+  const u = e.target.closest('[data-use]'); if (u) return useItem(u.dataset.use, u);
+  const b = e.target.closest('[data-buy]'); if (b) return buyItem(b.dataset.buy);
+});
+
+function renderAll() {
+  if (!G.state) return;
+  renderHud(); renderQuick(); updateActionButtons();
+  renderInfo(); renderShop(); renderCodex(); renderGrowth(); renderHelp();
+}
+
+/* ---- 사이드바 탭 ---- */
+let activeTab = 'info';
+$$('.stab').forEach(b => b.onclick = () => {
+  activeTab = b.dataset.tab;
+  $$('.stab').forEach(x => x.classList.toggle('active', x === b));
+  $$('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + activeTab));
+});
+
+function moodText(st) {
+  const avg = (st.full + st.happy + st.energy + st.clean) / 4;
+  if (st.full < 20) return ['😵', '너무 배고파요! 밥을 주세요'];
+  if (st.energy < 15) return ['😪', '많이 지쳤어요. 재워주세요'];
+  if (st.clean < 20) return ['🤢', '몸이 더러워요. 씻겨주세요'];
+  if (avg > 80) return ['🤩', '최고의 기분이에요!'];
+  if (avg > 60) return ['😊', '기분이 좋아요'];
+  if (avg > 40) return ['🙂', '그럭저럭 괜찮아요'];
+  return ['😟', '돌봄이 필요해요'];
+}
+function ageText(born) {
+  const m = Math.floor((Date.now() - born) / 60000);
+  if (m < 60) return `${m}분`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `${h}시간 ${m % 60}분`;
+  return `${Math.floor(h / 24)}일 ${h % 24}시간`;
+}
+function renderInfo() {
+  const s = G.state, p = PLANETS[s.planet], lv = s.level, st = stageOf(lv);
+  const need = xpNeed(lv), [mi, mt] = moodText(s.stats);
+  const codexN = Object.keys(s.codex).length;
+  $('#panel-info').innerHTML = `
+    <div class="portrait">
+      <div class="portrait-img"><img src="${G.image}" alt=""></div>
+      <div>
+        <h4>${esc(s.name)}</h4>
+        <span class="tag v">${st.icon} ${st.name}</span><span class="tag c">🪐 ${p.name}</span><span class="tag y">Lv.${lv}</span>
+      </div>
+    </div>
+    <div class="section">
+      <h5>성장</h5>
+      <div class="kv">
+        <div class="wide"><small>레벨 ${lv} / ${MAX_LV} · 경험치</small><b>${lv >= MAX_LV ? 'MAX' : `${s.xp} / ${need} XP`}</b>
+          <div class="xpbar"><i style="width:${lv >= MAX_LV ? 100 : s.xp / need * 100}%"></i></div></div>
+      </div>
+    </div>
+    <div class="section">
+      <h5>신체 정보</h5>
+      <div class="kv">
+        <div><small>키 (크기)</small><b>${sizeCm(lv)} cm</b></div>
+        <div><small>몸무게</small><b>${weightKg(lv)} kg</b></div>
+        <div><small>1회 식사량</small><b>${mealGram(lv)} g</b></div>
+        <div><small>식욕 배율</small><b>× ${appetite(lv).toFixed(1)}</b></div>
+        <div><small>활동량</small><b>${activity(lv)}%</b></div>
+        <div><small>나이</small><b>${ageText(s.born)}</b></div>
+      </div>
+    </div>
+    <div class="section">
+      <h5>지금 상태</h5>
+      <div class="mood"><span>${mi}</span><div><b>${mt}</b><div class="muted">${s.sleeping ? '💤 자는 중' : '깨어 있음'}</div></div></div>
+      <div class="kv" style="margin-top:8px">
+        ${STAT_DEF.map(d => `<div><small>${d.icon} ${d.label}</small><b>${Math.round(s.stats[d.k])}%</b><div class="xpbar" style="height:6px"><i style="width:${s.stats[d.k]}%;background:${d.col}"></i></div></div>`).join('')}
+      </div>
+    </div>
+    <div class="section">
+      <h5>서식지 · ${p.name}</h5>
+      <div class="kv">
+        <div><small>중력</small><b>${p.gravity}</b></div>
+        <div><small>온도</small><b>${p.temp}</b></div>
+        <div><small>하루 길이</small><b>${p.day}</b></div>
+        <div><small>도감 수집</small><b>${codexN} / ${ALL_ITEMS.length}</b></div>
+      </div>
+    </div>
+    <div class="section">
+      <h5>기록</h5>
+      <div class="kv">
+        <div><small>밥 먹은 횟수</small><b>${s.counts.fed}회</b></div>
+        <div><small>쓰다듬은 횟수</small><b>${s.counts.pets}회</b></div>
+        <div><small>함께 논 횟수</small><b>${s.counts.plays}회</b></div>
+        <div><small>탐사 횟수</small><b>${s.counts.explores}회</b></div>
+      </div>
+    </div>`;
+}
+
+function effTags(e, lv) {
+  const map = { full: '포만', happy: '행복', energy: '에너지', clean: '청결', xp: 'XP' };
+  return Object.entries(e).map(([k, v]) => {
+    const val = k === 'full' && v > 0 ? Math.round(v / appetite(lv)) : v;
+    return `<span class="eff ${k}">${map[k]} ${val > 0 ? '+' : ''}${val}</span>`;
+  }).join('');
+}
+function renderShop() {
+  const s = G.state, cat = G.shopCat;
+  const cats = [['all', '전체'], ['food', '🍽️ 외계 식량'], ['toy', '🎮 놀이'], ['care', '🧴 관리'], ['special', '✨ 특수']];
+  const list = ITEMS.filter(i => cat === 'all' || i.cat === cat);
+  $('#panel-shop').innerHTML = `
+    <div class="p-title">외계 상점</div>
+    <div class="p-sub">은하 연방 공인 · 외계인 전용 물품만 취급해요 (보유 ✦ ${fmt(s.coins)})</div>
+    <div class="chips">${cats.map(([k, n]) => `<button class="chip ${cat === k ? 'active' : ''}" data-cat="${k}">${n}</button>`).join('')}</div>
+    <div class="shop-list">
+      ${list.map(i => `
+        <div class="item-card">
+          <div class="item-ic" style="--h:${i.h}">${i.icon}</div>
+          <div>
+            <div class="item-name">${i.name}</div>
+            <div class="item-desc">${i.desc}</div>
+            <div class="effects">${effTags(i.eff, s.level)}</div>
+          </div>
+          <div class="item-side">
+            <div class="price">✦ ${i.price}</div>
+            <button class="btn-buy" data-buy="${i.id}" ${s.coins < i.price ? 'disabled' : ''}>구매</button>
+            ${s.inventory[i.id] ? `<button class="btn-use" data-use="${i.id}">사용 (${s.inventory[i.id]})</button>` : '<span class="owned">보유 0</span>'}
+          </div>
+        </div>`).join('')}
+    </div>`;
+  $$('#panel-shop [data-cat]').forEach(b => b.onclick = () => { G.shopCat = b.dataset.cat; renderShop(); });
+}
+
+function renderCodex() {
+  const s = G.state;
+  const total = ALL_ITEMS.length, got = ALL_ITEMS.filter(i => s.codex[i.id]).length;
+  const rarCol = { 1: '#94a3b8', 2: '#60a5fa', 3: '#facc15' };
+  const group = (title, items) => `
+    <div class="section"><h5>${title} (${items.filter(i => s.codex[i.id]).length}/${items.length})</h5>
+      <div class="codex-grid">${items.map(i => {
+        const ok = !!s.codex[i.id];
+        return `<div class="cx ${ok ? '' : 'locked'}" data-cx="${i.id}">
+          ${i.rarity ? `<span class="rar" style="background:${rarCol[i.rarity]}"></span>` : ''}
+          <div class="e">${i.icon}</div><b>${ok ? i.name : '???'}</b>
+          <small>${ok ? new Date(s.codex[i.id]).toLocaleDateString('ko-KR', { month: 'short', day: 'numeric' }) + ' 발견' : (i.planet ? PLANETS[i.planet].name + '에서' : '미발견')}</small></div>`;
+      }).join('')}</div></div>`;
+  $('#panel-codex').innerHTML = `
+    <div class="codex-head">
+      <div class="ring" style="--p:${got / total * 100}"><span>${Math.round(got / total * 100)}%</span></div>
+      <div><div class="p-title" style="margin:0">${esc(s.name)}의 도감</div>
+        <div class="muted">${esc(s.name)}이(가) 발견한 물품 ${got} / ${total}<br>상점 구매·탐사로 새 물품을 발견해요</div></div>
+    </div>
+    <div class="cx-detail" id="cxDetail"></div>
+    ${group('🍽️ 외계 식량', ITEMS.filter(i => i.cat === 'food'))}
+    ${group('🎮 놀이 장비', ITEMS.filter(i => i.cat === 'toy'))}
+    ${group('🧴 관리 용품', ITEMS.filter(i => i.cat === 'care'))}
+    ${group('✨ 특수 물품', ITEMS.filter(i => i.cat === 'special'))}
+    ${group('🏺 탐사 유물', RELICS)}`;
+  $$('#panel-codex [data-cx]').forEach(el => el.onclick = () => {
+    const i = ITEM_MAP[el.dataset.cx], d = $('#cxDetail');
+    if (!s.codex[i.id]) { d.innerHTML = `🔒 아직 발견하지 못한 물품이에요.${i.planet ? ` <b>${PLANETS[i.planet].name}</b>에서 탐사하면 찾을 수 있어요.` : ''}`; }
+    else d.innerHTML = `<b>${i.icon} ${i.name}</b> · ${CATEGORIES[i.cat]}<br>${i.desc}${s.found[i.id] ? `<br><span class="muted">탐사로 ${s.found[i.id]}번 발견</span>` : ''}`;
+    d.classList.add('show');
+  });
+}
+
+function renderGrowth() {
+  const s = G.state;
+  const rows = [];
+  for (let lv = 1; lv <= MAX_LV; lv++) {
+    const cls = lv < s.level ? 'done' : lv === s.level ? 'cur' : 'lock';
+    rows.push(`<div class="lv-row ${cls}">
+      <div class="n">${lv}</div>
+      <div><strong>${stageOf(lv).icon} ${stageOf(lv).name}</strong><span>${sizeCm(lv)}cm · ${weightKg(lv)}kg · 식사 ${mealGram(lv)}g</span></div>
+      <em>${LEVEL_UNLOCKS[lv]}</em></div>`);
+  }
+  const need = xpNeed(s.level);
+  $('#panel-growth').innerHTML = `
+    <div class="p-title">성장 레벨</div>
+    <div class="p-sub">Lv.1 ~ Lv.20 · 레벨이 오를수록 몸이 커지고, 더 많이 먹고, 더 많이 말하고, 더 활발하게 움직여요</div>
+    <div class="kv" style="margin-bottom:14px">
+      <div class="wide"><small>현재 Lv.${s.level} ${s.level >= MAX_LV ? '(최고 레벨!)' : `→ Lv.${s.level + 1}까지 ${need - s.xp} XP`}</small>
+        <div class="xpbar"><i style="width:${s.level >= MAX_LV ? 100 : s.xp / need * 100}%"></i></div></div>
+      <div><small>대사 종류</small><b>${LINES.filter(l => s.level >= l.lv).reduce((a, l) => a + l.t.length, 0)}개</b></div>
+      <div><small>움직임 활발도</small><b>${activity(s.level)}%</b></div>
+    </div>
+    <div class="lv-list">${rows.join('')}</div>`;
+}
+
+function renderHelp() {
+  if ($('#panel-help').dataset.done) return;
+  $('#panel-help').dataset.done = 1;
+  $('#panel-help').innerHTML = `<div class="help">
+    <div class="p-title">키우는 방법</div>
+    <div class="p-sub">외계인을 은하 수호자(Lv.20)까지 키워보세요!</div>
+    <h6>📊 4가지 상태</h6>
+    <ul>
+      <li><b>포만감</b> — 시간이 지나면 줄어요. <b>레벨이 높을수록 더 빨리 배고파지고, 같은 음식으로 덜 배불러요.</b></li>
+      <li><b>행복도</b> — 쓰다듬기·놀아주기·장난감으로 올려요. 배고프거나 더러우면 빨리 떨어져요.</li>
+      <li><b>에너지</b> — 놀거나 탐사하면 줄어요. <b>재우기</b>로 회복해요.</li>
+      <li><b>청결도</b> — 시간이 지나면 더러워져요. 이온 샤워 같은 관리 용품을 써주세요.</li>
+    </ul>
+    <h6>👆 상호작용</h6>
+    <ul>
+      <li><b>외계인 클릭</b> — 쓰다듬기. 대사를 하고, 행복도·경험치·스타코인을 조금 얻어요.</li>
+      <li><b>🌀 놀아주기</b> — 에너지 12를 써서 행복도와 경험치를 크게 올려요.</li>
+      <li><b>🌙 재우기</b> — 자는 동안 에너지가 빠르게 회복돼요. 가득 차면 스스로 일어나요.</li>
+      <li><b>🔭 탐사</b> — 40초마다 행성을 탐사해 유물이나 식량을 찾아와요. 새 물품은 도감에 등록돼요.</li>
+    </ul>
+    <h6>✦ 스타코인</h6>
+    <p>외계인의 기분이 좋으면 스타코인이 저절로 조금씩 쌓여요. 쓰다듬기, 유물 발견, 레벨 업으로도 얻을 수 있어요.</p>
+    <h6>🛒 상점</h6>
+    <p>외계 식량, 놀이 장비, 관리 용품, 특수 물품을 팔아요. 구매한 아이템은 화면 아래 <b>보유 아이템</b>을 클릭해 사용해요.</p>
+    <h6>📖 도감</h6>
+    <p>외계인이 처음 손에 넣은 물품이 기록돼요. 행성마다 그곳에서만 발견되는 유물이 있어요!</p>
+    <h6>📈 성장</h6>
+    <p>경험치가 차면 레벨이 올라요. 레벨이 오를수록 몸이 커지고, 먹는 양이 늘고, 하는 말이 다양해지고, 더 활발히 움직여요. Lv.6부터 점프, Lv.12부터 회전 묘기를 해요.</p>
+    <div class="tip">💡 <b>팁</b> — 행복도가 70 이상이면 경험치를 20% 더 받아요. 접속하지 않는 동안에도 시간은 천천히 흘러요(최대 8시간).</div>
+  </div>`;
+}
+
+function esc(t) { return String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+
+/* =========================================================
+   시작: 자동 로그인
+   ========================================================= */
+(async () => {
+  const id = localStorage.getItem('ag_session');
+  if (!id) return;
+  loading(true, '자동 로그인 중…');
+  try {
+    const auth = await db.get(`users/${id}/auth`);
+    if (!auth) { localStorage.removeItem('ag_session'); return; }
+    const game = await db.get(`users/${id}/game`);
+    await login(id, game);
+  } catch (e) { toast(e.message, 'bad'); }
+  finally { loading(false); }
+})();
