@@ -145,10 +145,13 @@
     <div class="alien" id="alien">
       <div class="bubble" id="bubble"></div>
       <div class="evo-badge" id="evoBadge"></div>
+      <div class="thought" id="thought"></div>
       <div class="zzz" id="zzz"><span>z</span><span>z</span><span>Z</span></div>
       <div class="alien-body" id="alienBody"><img id="alienImg" alt="외계인" draggable="false" /></div>
       <div class="alien-shadow"></div>
     </div>
+    <div class="daylight" id="daylight"></div>
+    <canvas id="weather"></canvas>
     <div id="fx"></div>
     <div class="warp" id="warp"><div class="warp-lines"></div><div class="warp-text" id="warpText"></div></div>
 
@@ -161,6 +164,7 @@
         </div>
       </div>
       <div class="hud-stats glass" id="hudStats"></div>
+      <div class="hud-clock glass" id="clock"></div>
       <div class="hud-coin glass"><span class="coin-ic">✦</span><b id="hudCoins">0</b><small>스타코인</small></div>
     </div>
 
@@ -185,6 +189,7 @@
     <div class="side-head">
       <div class="user-chip"><span class="avatar" id="userAvatar">A</span><span id="userIdLabel">-</span></div>
       <div class="save-state" id="saveState">저장됨</div>
+      <button class="icon-btn" id="soundBtn">🔊</button>
       <button class="btn ghost sm" id="logoutBtn">로그아웃</button>
     </div>
     <nav class="side-tabs" id="sideTabs">
@@ -220,5 +225,6 @@
 <script src="data.js"></script>
 <script src="app.js"></script>
 <script src="features.js"></script>
+<script src="details.js"></script>
 </body>
 </html>
