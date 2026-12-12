@@ -154,7 +154,12 @@ input{font:inherit;color:inherit}
   background:radial-gradient(circle at 40% 35%,rgba(0,0,0,.28),rgba(0,0,0,.08) 60%,rgba(255,255,255,.06) 72%,transparent 75%)}
 .planet-surface .rock{position:absolute;border-radius:40% 50% 30% 45%;background:rgba(0,0,0,.18)}
 
-.alien{position:absolute;left:0;top:0;z-index:5;cursor:pointer;will-change:transform;user-select:none}
+.alien{position:absolute;left:0;top:0;z-index:5;cursor:grab;will-change:transform;user-select:none;touch-action:none;transform-origin:50% 12%}
+.alien.held{cursor:grabbing;z-index:9}
+.alien.held .alien-body{animation:dangle .5s ease-in-out infinite}
+@keyframes dangle{0%,100%{transform:scale(.97,1.06)}50%{transform:scale(1.01,1.02) translateY(2px)}}
+.alien.airborne .alien-shadow{opacity:0}
+.alien-shadow{transition:opacity .2s}
 .alien-body{position:relative;transform-origin:50% 100%;animation:breathe var(--breath,3s) ease-in-out infinite}
 .alien-body img{display:block;width:100%;height:auto;filter:drop-shadow(0 6px 14px rgba(0,0,0,.5));transition:transform .2s}
 .alien.flip .alien-body img{transform:scaleX(-1)}

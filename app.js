@@ -624,7 +624,8 @@ new ResizeObserver(() => { if (G.state) { layoutSurface(); buildScene(); } }).ob
 
 /* --- 외계인 움직임 --- */
 function initAlien() {
-  const a = { x: G.geo.W / 2, target: null, idleUntil: performance.now() + 1500, jump: 0, jumpV: 0, flip: false, busy: false };
+  const a = { x: G.geo.W / 2, target: null, idleUntil: performance.now() + 1500, jump: 0, jumpV: 0, vx: 0, tilt: 0,
+    flip: false, busy: false, held: false, thrown: false, maxFall: 0 };
   G.alien = a;
   applyAlienLevel();
   let lastT = performance.now();
@@ -645,7 +646,11 @@ function applyAlienLevel() {
 function updateAlien(t, dt) {
   const a = G.alien, s = G.state, lv = s.level, el = $('#alien');
   const w = sizePx(lv), { W } = G.geo;
-  if (!s.sleeping && !a.busy) {
+  if (a.held) {
+    // 잡혀 있는 동안: 움직이는 방향 반대로 대롱대롱 흔들림
+    a.tilt += (clamp(-a.pvx * 0.035, -40, 40) - a.tilt) * 0.18;
+    a.pvx *= 0.9;
+  } else if (!s.sleeping && !a.busy && a.jump === 0) {
     if (a.target == null && t > a.idleUntil) {
       // 레벨이 높을수록 더 멀리, 더 자주 움직임
       const range = W * (0.06 + lv * 0.022);
@@ -665,17 +670,41 @@ function updateAlien(t, dt) {
       }
     }
   }
-  // 점프 물리
-  if (a.jump > 0 || a.jumpV > 0) {
-    a.jumpV -= 900 * dt; a.jump += a.jumpV * dt;
-    if (a.jump <= 0) { a.jump = 0; a.jumpV = 0; }
+  // 점프 / 던지기 물리
+  if (!a.held) {
+    if (a.jump > 0 || a.jumpV > 0) {
+      a.jumpV -= planetGravity() * dt; a.jump += a.jumpV * dt;
+      a.x += a.vx * dt;
+      a.maxFall = Math.max(a.maxFall, -a.jumpV);
+      if (a.jump <= 0) {
+        if (a.jumpV < -520) {            // 세게 떨어지면 통통 튀어오름
+          a.jumpV = -a.jumpV * 0.38; a.jump = 0.01; a.vx *= 0.6;
+          flash('squish', 400);
+        } else {
+          a.jump = 0; a.jumpV = 0;
+          onLand();
+        }
+      }
+    } else if (a.vx) {
+      a.x += a.vx * dt; a.vx *= 0.82;
+      if (Math.abs(a.vx) < 5) a.vx = 0;
+    }
+    if (a.x <= w / 2 || a.x >= W - w / 2) a.vx = -a.vx * 0.5;   // 화면 끝에 부딪히면 튕김
+    a.tilt += ((a.jump > 0 ? clamp(a.vx * 0.03, -25, 25) : 0) - a.tilt) * 0.15;
   }
   a.x = clamp(a.x, w / 2, W - w / 2);
+  el.style.rotate = Math.abs(a.tilt) > 0.3 ? a.tilt.toFixed(1) + 'deg' : '';
+  el.classList.toggle('airborne', a.jump > 8);
   const h = el.offsetHeight || w;
   const y = groundY(a.x) - h + 10 - a.jump;
   el.style.transform = `translate(${a.x - w / 2}px, ${y}px)`;
   el.classList.toggle('flip', a.flip);
-  el.classList.toggle('walking', a.target != null && a.jump === 0 && !s.sleeping);
+  el.classList.toggle('walking', a.target != null && a.jump === 0 && !s.sleeping && !a.held);
+}
+/* 행성 중력에 따라 낙하 속도가 달라짐 (달은 둥실둥실, 목성은 빠르게) */
+function planetGravity() {
+  const g = parseFloat(PLANETS[G.state.planet].gravity) || 1;
+  return 700 + 900 * Math.min(g, 2.5) / 2.5;
 }
 function doJump(lv) { G.alien.jumpV = 260 + lv * 12; G.alien.jump = 0.01; }
 function flash(cls, ms) {
@@ -811,7 +840,7 @@ function currentLine() {
 
 /* --- 상호작용 --- */
 let lastPet = 0;
-$('#alien').addEventListener('click', () => {
+function pet() {
   const s = G.state; if (!s || G.alien.busy) return;
   if (s.sleeping) { say('zZ… (쉿, 자고 있어요)'); return; }
   flash('squish', 400);
@@ -826,7 +855,115 @@ $('#alien').addEventListener('click', () => {
     numFx('+1 ✦', '#fde68a');
     renderHud();
   }
+}
+
+/* --- 잡기 · 끌기 · 던지기 · 문질러 만지기 --- */
+const alienEl = $('#alien');
+let press = null;
+function scenePoint(e) {
+  const r = $('#scene').getBoundingClientRect();
+  return { x: e.clientX - r.left, y: e.clientY - r.top, t: performance.now() };
+}
+alienEl.addEventListener('pointerdown', e => {
+  const a = G.alien;
+  if (!G.state || !a || a.busy || e.button > 0) return;
+  e.preventDefault();
+  alienEl.setPointerCapture(e.pointerId);
+  const p = scenePoint(e), r = alienEl.getBoundingClientRect(), sr = $('#scene').getBoundingClientRect();
+  press = { x0: p.x, y0: p.y, last: p, offX: p.x - a.x, offBottom: (r.bottom - sr.top) - p.y };
 });
+alienEl.addEventListener('pointermove', e => {
+  const a = G.alien; if (!G.state || !a) return;
+  if (!press) return rubCheck(e);
+  const p = scenePoint(e);
+  if (!a.held && Math.hypot(p.x - press.x0, p.y - press.y0) > 6) startHold();
+  if (!a.held) return;
+  const dt = Math.max((p.t - press.last.t) / 1000, 0.008);
+  a.pvx = a.pvx * 0.5 + ((p.x - press.last.x) / dt) * 0.5;
+  a.pvy = a.pvy * 0.5 + ((p.y - press.last.y) / dt) * 0.5;
+  press.last = p;
+  const h = alienEl.offsetHeight, w = sizePx(G.state.level);
+  a.x = clamp(p.x - press.offX, w / 2, G.geo.W - w / 2);
+  const bottom = p.y + press.offBottom;
+  a.jump = clamp(groundY(a.x) + 10 - bottom, 0, groundY(a.x) + 10 - h);
+});
+function endPress(e) {
+  const a = G.alien; if (!press || !a) return;
+  const wasHeld = a.held;
+  press = null;
+  if (!wasHeld) return pet();
+  a.held = false;
+  alienEl.classList.remove('held');
+  // 놓는 순간의 속도로 던져짐
+  a.vx = clamp(a.pvx, -1600, 1600) * 0.9;
+  a.jumpV = clamp(-a.pvy, -1600, 1600) * 0.9;
+  a.thrown = true; a.maxFall = 0;
+  if (a.jump <= 0.5 && a.jumpV <= 0) { a.jump = 0; a.jumpV = 0; onLand(); }
+  else {
+    a.jump = Math.max(a.jump, 0.01);
+    if (Math.hypot(a.vx, a.jumpV) > 900) say(G.state.level < 5 ? '뀨아아~!' : pick(['꺄아아~!', '우와아아!', '날아간다~!']), 1500);
+  }
+}
+alienEl.addEventListener('pointerup', endPress);
+alienEl.addEventListener('pointercancel', endPress);
+
+function startHold() {
+  const a = G.alien, s = G.state;
+  a.held = true; a.target = null; a.vx = 0; a.jumpV = 0; a.pvx = 0; a.pvy = 0;
+  alienEl.classList.add('held');
+  if (s.sleeping) {
+    s.sleeping = false; applyAlienLevel(); updateActionButtons();
+    say(s.level < 5 ? '뀨…?! (잠에서 깸)' : '으음… 누가 깨웠어?');
+  } else {
+    say(s.level < 5 ? pick(['뀨?! 뀨우!', '뀨뀨!']) : pick(['으앗! 높다!', '내려줘~', '와, 나 날고 있어!', '어디 가는 거야?']), 1800);
+  }
+  s.counts.holds = (s.counts.holds || 0) + 1;
+}
+function onLand() {
+  const a = G.alien, s = G.state;
+  a.tilt = 0;
+  if (!a.thrown || !s) return;
+  a.thrown = false;
+  flash('squish', 400);
+  if (a.maxFall > 900) {
+    s.stats.happy = clamp(s.stats.happy - 2, 0, 100);
+    say(s.level < 5 ? '뀨…@_@' : pick(['어지러워~ @_@', '아야! 살살 해줘…', '별이 빙글빙글…']));
+    popFx('💫', 4);
+  } else {
+    s.stats.happy = clamp(s.stats.happy + 2, 0, 100);
+    gainXp(1);
+    say(s.level < 5 ? '뀨~♪' : pick(['휴~ 착지 성공!', '재밌었다! 한 번 더!', '하늘 산책 좋았어']));
+    popFx(pick(['✨', '💜']), 2);
+  }
+  a.maxFall = 0;
+  a.idleUntil = performance.now() + 1500;
+  renderHud();
+}
+
+/* 마우스를 외계인 위에서 이리저리 문지르면 '만지기' */
+const rub = { dist: 0, lastX: null, dir: 0, turns: 0, since: 0, cool: 0 };
+function rubCheck(e) {
+  const s = G.state, now = performance.now();
+  if (e.pointerType !== 'mouse' || G.alien.busy || s.sleeping || now < rub.cool) return;
+  if (now - rub.since > 1500) { rub.dist = 0; rub.turns = 0; rub.since = now; }
+  if (rub.lastX != null) {
+    const dx = e.clientX - rub.lastX, d = Math.sign(dx);
+    rub.dist += Math.abs(dx);
+    if (d && d !== rub.dir) { rub.turns++; rub.dir = d; }
+  }
+  rub.lastX = e.clientX;
+  if (rub.dist > 260 && rub.turns >= 4) {
+    rub.cool = now + 2500; rub.dist = 0; rub.turns = 0;
+    s.stats.happy = clamp(s.stats.happy + 4, 0, 100);
+    s.counts.pets++;
+    gainXp(2);
+    flash('squish', 400);
+    say(s.level < 5 ? pick(['뀨르르~', '뀨우~♡']) : pick(['간지러워! 히히', '기분 좋아~', '더 만져줘!', '거기 좋아~']));
+    popFx(pick(['💗', '💕', '✨']), 4);
+    renderHud();
+  }
+}
+alienEl.addEventListener('pointerleave', () => { rub.lastX = null; });
 
 $('#actPlay').onclick = () => {
   const s = G.state;
@@ -854,7 +991,7 @@ $('#actSleep').onclick = () => {
 
 $('#actExplore').onclick = () => {
   const s = G.state;
-  if (Date.now() < s.exploreReadyAt || s.sleeping || G.alien.busy) return;
+  if (Date.now() < s.exploreReadyAt || s.sleeping || G.alien.busy || G.alien.held) return;
   if (s.stats.energy < 10) return toast('탐사하기엔 너무 피곤해요', 'bad');
   s.stats.energy = clamp(s.stats.energy - 10, 0, 100);
   s.stats.full = clamp(s.stats.full - 5, 0, 100);
