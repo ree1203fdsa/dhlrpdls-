@@ -690,3 +690,5 @@ input{font:inherit;color:inherit}
 .photo-preview{width:100%;border-radius:12px;box-shadow:0 10px 30px rgba(0,0,0,.45);margin-top:10px}
 @media (max-width:860px){.presenter-card{right:10px;bottom:150px;width:260px}}
 .side-head .save-state{margin-right:auto}
+.bq-key{display:inline-block;margin-left:10px;padding:3px 10px;border-radius:8px;font-size:.75em;font-weight:800;background:#e9e6ff;color:#2e1065;box-shadow:0 2px 0 #a78bfa}
+.pc-key:last-child{grid-column:1/-1}

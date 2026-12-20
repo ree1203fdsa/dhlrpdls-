@@ -10,7 +10,7 @@
 const KEY_GUIDE = [
   ['1', '🛍️', '상인 부르기'], ['2', '🌗', '시간 바꾸기'], ['3', '☄️', '유성우'], ['4', '🌞', '태양 폭풍'],
   ['5', '📈', '레벨 1·10·20'], ['6', '🧬', '진화 바꾸기'], ['7', '🛸', '다음 행성'], ['8', '🏗️', '기지+수확'],
-  ['9', '🥚', '알 낳기'], ['0', '✦', '코인·상태 채우기'],
+  ['9', '🥚', '알 낳기'], ['0', '✦', '코인·상태 채우기'], ['M', '❓', '관객 퀴즈·다음 문제'],
 ];
 function renderPresenterCard() {
   const card = $('#presenterCard');
@@ -32,7 +32,7 @@ function renderPresenterCard() {
       </div>
     </div>`;
   $('#pcFold').onclick = () => { localStorage.setItem('ag_pc_fold', folded ? '0' : '1'); renderPresenterCard(); };
-  $$('#presenterCard [data-key]').forEach(b => b.onclick = () => PRESENTER_KEYS[b.dataset.key]());   // 키 대신 눌러도 됨
+  $$('#presenterCard [data-key]').forEach(b => b.onclick = () => b.dataset.key === 'M' ? openBigQuiz() : PRESENTER_KEYS[b.dataset.key]());   // 키 대신 눌러도 됨
   $('#pcIntro').onclick = () => openStage('intro');
   $('#pcOutro').onclick = () => openStage('outro');
   $('#pcQuiz').onclick = openBigQuiz;
@@ -117,10 +117,10 @@ function openBigQuiz() {
   showBigQ();
 }
 function showBigQ() {
-  const z = BQ.pool[BQ.i], el = $('#stageScreen'), p = PLANETS[z.planet];
+  const z = BQ.pool[BQ.i], el = $('#stageScreen'), tag = z.tag || PLANETS[z.planet]?.name || '';
   el.innerHTML = `
     <div class="stage-inner bq">
-      <p class="stage-eyebrow">관객 퀴즈 ${BQ.i + 1} · ${p.name}</p>
+      <p class="stage-eyebrow">관객 퀴즈 ${BQ.i + 1} · ${tag}</p>
       <h2 class="bq-q">${esc(z.q)}</h2>
       <div class="bq-opts">${z.opts.map((o, i) => `<div class="bq-opt" data-o="${esc(o)}"><b>${'ABC'[i]}</b>${esc(o)}</div>`).join('')}</div>
       <p class="bq-hint">정답이라고 생각하는 쪽에 손을 들어 주세요! 🙋</p>
