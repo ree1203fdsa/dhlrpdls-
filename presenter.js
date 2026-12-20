@@ -11,6 +11,10 @@ const PHASES = {
   night: { k: 'night', name: '밤',   icon: '🌙' },
   dawn:  { k: 'dawn',  name: '새벽', icon: '🌅' },
 };
+/* 발표 단축키를 쓸 수 있는 계정 */
+const PRESENTER_ACCOUNTS = ['학예외'];
+const isPresenter = () => PRESENTER_ACCOUNTS.includes(session.id);
+
 const PHASE_ORDER = ['day', 'dusk', 'night', 'dawn'];
 G.forcedPhase = null;
 const _dayPhase = dayPhase;
@@ -149,6 +153,7 @@ document.addEventListener('keydown', e => {
   const t = e.target;
   if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;   // 글자 입력 중에는 무시
   if (!$('#screen-game').classList.contains('active') || !G.state) return;
+  if (!isPresenter()) return;                                    // 학예외 계정에서만 작동
   e.preventDefault();
   fn();
 });
