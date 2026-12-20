@@ -1,0 +1,26 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "users": {
+      "$id": {
+        ".read": true,
+        "auth": {
+          ".write": "!data.exists() && newData.exists()",
+          ".validate": "newData.hasChildren(['salt', 'hash', 'createdAt']) && newData.child('salt').isString() && newData.child('hash').isString() && newData.child('hash').val().length === 64 && newData.child('createdAt').isNumber()"
+        },
+        "alien": {
+          ".write": "root.child('users').child($id).child('auth').exists() && newData.exists()",
+          ".validate": "newData.hasChildren(['image']) && newData.child('image').isString() && newData.child('image').val().beginsWith('data:image/') && newData.child('image').val().length < 1500000"
+        },
+        "game": {
+          ".write": "root.child('users').child($id).child('auth').exists() && newData.exists()",
+          ".validate": "newData.hasChildren(['name', 'level', 'coins']) && newData.child('level').isNumber() && newData.child('level').val() >= 1 && newData.child('level').val() <= 20 && newData.child('coins').isNumber() && newData.child('coins').val() >= 0"
+        },
+        "$other": {
+          ".validate": false
+        }
+      }
+    }
+  }
+}
