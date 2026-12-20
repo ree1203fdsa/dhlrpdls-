@@ -333,12 +333,18 @@ function floodFill(x, y, hex) {
 /* 기본 외계인 프리셋 */
 const alienArtImg = new Image();
 alienArtImg.src = ALIEN_ART;
+const anbigutiImg = new Image();
+anbigutiImg.src = ANBIGUTI_ART;
+/* 그림을 360x360 캔버스 안에 비율을 지켜 넣고 바닥에 맞춤 */
+function drawArt(c, img) {
+  if (!img.complete || !img.naturalWidth) return;
+  const k = Math.min(340 / img.naturalWidth, 340 / img.naturalHeight);
+  const w = img.naturalWidth * k, h = img.naturalHeight * k;
+  c.drawImage(img, (360 - w) / 2, 350 - h, w, h);
+}
 const PRESETS = [
-  { name: '그린이', draw: c => {
-      if (!alienArtImg.complete || !alienArtImg.naturalWidth) return;
-      const h = 340, w = alienArtImg.naturalWidth * h / alienArtImg.naturalHeight;
-      c.drawImage(alienArtImg, (360 - w) / 2, 10, w, h);
-    } },
+  { name: '그린이', draw: c => drawArt(c, alienArtImg) },
+  { name: '안비구티', draw: c => drawArt(c, anbigutiImg) },
   { name: '뽀글이', draw: c => {
       c.fillStyle = '#7CFC9A'; c.strokeStyle = '#1e5b33'; c.lineWidth = 6;
       line(c, 140, 120, 110, 55); line(c, 220, 120, 250, 55);
@@ -388,7 +394,9 @@ function rr(c, x, y, w, h, r) { c.beginPath(); c.roundRect ? c.roundRect(x, y, w
 function star(c, x, y, r) { c.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, rr2 = i % 2 ? r * .45 : r; c.lineTo(x + Math.cos(a) * rr2, y + Math.sin(a) * rr2); } c.closePath(); c.fill(); }
 
 function buildPresets() {
-  if (!alienArtImg.complete) { alienArtImg.onload = () => { if ($('#screen-setup').classList.contains('active')) { buildPresets(); loadDefaultAlien(); } }; }
+  [alienArtImg, anbigutiImg].forEach(img => {
+    if (!img.complete) img.onload = () => { if ($('#screen-setup').classList.contains('active')) { buildPresets(); loadDefaultAlien(); } };
+  });
   const box = $('#presets'); box.innerHTML = '';
   PRESETS.forEach(p => {
     const b = document.createElement('button'); b.className = 'preset';
