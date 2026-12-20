@@ -1,43 +1,10 @@
 /* =========================================================
    학예회 발표 도구 + 사진 찍기
-   - 단축키 안내 카드 (학예외 계정 전용)
+   - 단축키 안내는 화면 대신 이미지 파일(발표_단축키.png)로
    - 소개 화면 / 마무리 화면 (문구 고치기)
    - 관객 참여 큰 퀴즈
    - 사진 찍기: 지금 외계인을 엽서 이미지로 저장 (모든 계정)
    ========================================================= */
-
-/* ---------------- 단축키 안내 카드 ---------------- */
-const KEY_GUIDE = [
-  ['1', '🛍️', '상인 부르기'], ['2', '🌗', '시간 바꾸기'], ['3', '☄️', '유성우'], ['4', '🌞', '태양 폭풍'],
-  ['5', '📈', '레벨 1·10·20'], ['6', '🧬', '진화 바꾸기'], ['7', '🛸', '다음 행성'], ['8', '🏗️', '기지+수확'],
-  ['9', '🥚', '알 낳기'], ['0', '✦', '코인·상태 채우기'], ['M', '❓', '관객 퀴즈·다음 문제'],
-];
-function renderPresenterCard() {
-  const card = $('#presenterCard');
-  if (!isPresenter() || !G.state) { card.classList.remove('show'); return; }
-  const folded = localStorage.getItem('ag_pc_fold') === '1';
-  card.className = 'presenter-card glass show' + (folded ? ' folded' : '');
-  card.innerHTML = `
-    <div class="pc-head">
-      <b>🎤 발표 도구</b>
-      <button class="pc-fold" id="pcFold" title="${folded ? '펼치기' : '접기'}">${folded ? '▲' : '▼'}</button>
-    </div>
-    <div class="pc-body">
-      <div class="pc-keys">${KEY_GUIDE.map(([k, ic, t]) => `<button class="pc-key" data-key="${k}"><kbd>${k}</kbd><span>${ic}</span>${t}</button>`).join('')}</div>
-      <div class="pc-btns">
-        <button class="pc-btn" id="pcIntro">🎬 소개 화면</button>
-        <button class="pc-btn" id="pcOutro">🙌 마무리 화면</button>
-        <button class="pc-btn" id="pcQuiz">❓ 관객 퀴즈</button>
-        <button class="pc-btn" id="pcPhoto">📸 사진 찍기</button>
-      </div>
-    </div>`;
-  $('#pcFold').onclick = () => { localStorage.setItem('ag_pc_fold', folded ? '0' : '1'); renderPresenterCard(); };
-  $$('#presenterCard [data-key]').forEach(b => b.onclick = () => b.dataset.key === 'M' ? openBigQuiz() : PRESENTER_KEYS[b.dataset.key]());   // 키 대신 눌러도 됨
-  $('#pcIntro').onclick = () => openStage('intro');
-  $('#pcOutro').onclick = () => openStage('outro');
-  $('#pcQuiz').onclick = openBigQuiz;
-  $('#pcPhoto').onclick = takePhoto;
-}
 
 /* ---------------- 소개 / 마무리 화면 ---------------- */
 const STAGE_DEFAULT = {
@@ -220,7 +187,20 @@ $('#photoBtn').onclick = takePhoto;
 
 /* ---------------- 연결 ---------------- */
 const _startGame5 = startGame;
-startGame = function (...args) { _startGame5(...args); closeStage(); renderPresenterCard(); };
+startGame = function (...args) { _startGame5(...args); closeStage(); };
 const _stopGame5 = stopGame;
-stopGame = function () { _stopGame5(); closeStage(); $('#presenterCard')?.classList.remove('show'); };
+stopGame = function () { _stopGame5(); closeStage(); };
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && $('#stageScreen').classList.contains('show')) closeStage(); });
+
+/* I: 소개 화면, O: 마무리 화면 (학예외 계정 전용, 한글 입력 상태도 됨) */
+document.addEventListener('keydown', e => {
+  if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
+  const kind = e.code === 'KeyI' ? 'intro' : e.code === 'KeyO' ? 'outro' : null;
+  if (!kind) return;
+  const t = e.target;
+  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+  if (!$('#screen-game').classList.contains('active') || !G.state || !isPresenter()) return;
+  e.preventDefault();
+  const st = $('#stageScreen');
+  if (st.classList.contains('show') && st.classList.contains(kind)) closeStage(); else openStage(kind);
+});
