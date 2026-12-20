@@ -533,8 +533,6 @@ function startGame(state, image, isNew = false) {
   const away = clamp((Date.now() - (state.lastSaved || Date.now())) / 1000, 0, 8 * 3600);
   if (away > 60) { decay(away * 0.5); if (!isNew) setTimeout(() => toast(`${Math.round(away / 60)}분 동안 ${jo(state.name,'이','가')} 기다렸어요`), 600); }
 
-  $('#userIdLabel').textContent = session.id;
-  $('#userAvatar').textContent = session.id[0].toUpperCase();
   $('#alienImg').src = image;
   showScreen('screen-game');
   buildHudStats();
