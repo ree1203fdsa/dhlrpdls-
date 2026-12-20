@@ -161,3 +161,16 @@ document.addEventListener('keydown', e => {
 /* 게임을 새로 시작하면 강제 시간은 풀림 */
 const _startGame4 = startGame;
 startGame = function (...args) { G.forcedPhase = null; G.savedEvo = null; G.filling = false; _startGame4(...args); };
+
+/* 학예외 계정은 소리 없음: 모든 효과음이 지나가는 tone()을 막음 */
+const _tone = tone;
+tone = function (opts) { if (isPresenter()) return; _tone(opts); };
+const _soundBtnUpdate = soundBtnUpdate;
+soundBtnUpdate = function () {
+  _soundBtnUpdate();
+  const b = $('#soundBtn'); if (!b) return;
+  b.disabled = isPresenter();
+  if (isPresenter()) { b.textContent = '🔇'; b.title = '이 계정은 소리가 꺼져 있어요'; }
+};
+const _startGame6 = startGame;
+startGame = function (...args) { _startGame6(...args); soundBtnUpdate(); };
